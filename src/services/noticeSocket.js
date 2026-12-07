@@ -1,21 +1,22 @@
 import { Client } from '@stomp/stompjs';
-import { GATEWAY_BASE_URL, getAccessToken } from '../api/gatewayClient';
+import { REQUEST_BASE_URL, getAccessToken } from '../api/gatewayClient';
 
 /**
  * Kết nối realtime tới be_service_notice (STOMP over WebSocket) qua Gateway: /ws/notice
  *
- * - Dev: đi qua Vite proxy (/ws → gateway :8080), production: nối thẳng VITE_GATEWAY_URL.
+ * - Mặc định nối cùng origin với trang (/ws/notice): dev đi qua Vite proxy, production qua nginx.
+ *   Nếu đặt VITE_API_BASE_URL thì nối thẳng tới đó.
  * - CONNECT gửi header Authorization: Bearer <accessToken> (lấy mới mỗi lần reconnect).
  * - Kênh cá nhân dạng /user/queue/** (vd: /user/queue/vendor-approval chỉ ADMIN được subscribe).
  *
  * Dùng: const off = noticeSocket.subscribe('/user/queue/vendor-approval', (msg) => ...); off();
  */
 function resolveWsUrl() {
-  if (import.meta.env.DEV) {
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    return `${proto}://${window.location.host}/ws/notice`;
+  if (REQUEST_BASE_URL) {
+    return `${REQUEST_BASE_URL.replace(/^http/, 'ws')}/ws/notice`;
   }
-  return `${GATEWAY_BASE_URL.replace(/^http/, 'ws')}/ws/notice`;
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${window.location.host}/ws/notice`;
 }
 
 let client = null;

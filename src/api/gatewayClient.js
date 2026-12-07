@@ -2,9 +2,12 @@
 export const GATEWAY_BASE_URL =
   import.meta.env.VITE_GATEWAY_URL || 'http://localhost:8080';
 
-// Khi chạy trên trình duyệt qua Vite Dev Server, gọi đường dẫn tương đối (/api/...)
-// để đi qua Vite Proxy -> http://localhost:8080, giúp loại bỏ hoàn toàn lỗi 403 CORS preflight/Origin
-const REQUEST_BASE_URL = import.meta.env.DEV ? '' : GATEWAY_BASE_URL;
+// Mặc định gọi đường dẫn tương đối (/api/...) ở CẢ dev lẫn production → cùng origin với trang,
+// không dính CORS và không nhúng cứng URL gateway vào bản build:
+//   - dev (npm run dev) / npm run preview: Vite proxy → gateway (vite.config.js)
+//   - production (Jenkins): nginx trong container shopda-fe proxy → gateway (deploy/nginx)
+// Chỉ đặt VITE_API_BASE_URL khi FE được host ở nơi KHÔNG có reverse proxy (gọi thẳng gateway, cần CORS).
+export const REQUEST_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 export const TOKEN_STORAGE_KEYS = {
   ACCESS_TOKEN: 'shopda_access_token',
