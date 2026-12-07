@@ -117,14 +117,19 @@ pipeline {
                     code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/product")
                     case "$ctype" in
                         application/json*) echo "✅ API     $base/api/v1/product → $code $ctype" ;;
-                        *) echo "⚠ API     $base/api/v1/product → $code '$ctype' (gateway/product đã chạy chưa? job ShopDA/all)"; docker logs --tail 20 "$CONTAINER" ;;
+                        *) echo "❌ API     $base/api/v1/product → $code '$ctype' (gateway/product đã chạy chưa? job ShopDA/all)"
+                           docker logs --tail 20 "$CONTAINER"; exit 1 ;;
                     esac
 
                     ws=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$base/ws/notice" \
                         -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
                         -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' || true)
-                    [ "$ws" = "101" ] && echo "✅ WS      $base/ws/notice → 101" \
-                                      || echo "⚠ WS      $base/ws/notice → $ws (notice/gateway đã chạy chưa?)"
+                    if [ "$ws" = "101" ]; then
+                        echo "✅ WS      $base/ws/notice → 101"
+                    else
+                        echo "❌ WS      $base/ws/notice → $ws (notice/gateway đã chạy chưa?)"
+                        docker logs --tail 20 "$CONTAINER"; exit 1
+                    fi
                 '''
             }
         }
