@@ -34,6 +34,10 @@ pipeline {
         CI = 'true'
         IMAGE = 'shopda-fe'
         CONTAINER = 'shopda-fe'
+        // Đưa tham số ra biến môi trường tường minh cho các bước sh. Ở lần chạy đầu sau khi thêm
+        // tham số mới, Jenkins chưa export chúng thành env → nếu không gán ở đây $FE_PORT sẽ rỗng.
+        FE_PORT = "${params.FE_PORT ?: '3000'}"
+        GATEWAY_UPSTREAM = "${params.GATEWAY_UPSTREAM ?: 'host.docker.internal:8080'}"
     }
 
     stages {
@@ -69,10 +73,12 @@ pipeline {
         }
 
         stage('Deploy (nginx)') {
-            when { expression { params.DEPLOY } }
+            when { expression { params.DEPLOY != false } }
             steps {
                 sh '''
                     set -e
+                    : "${FE_PORT:?❌ FE_PORT rỗng}"
+                    : "${GATEWAY_UPSTREAM:?❌ GATEWAY_UPSTREAM rỗng}"
                     docker info >/dev/null 2>&1 || { echo "❌ Docker Desktop chưa chạy"; exit 1; }
 
                     docker build -t "$IMAGE:$BUILD_NUMBER" -t "$IMAGE:latest" .
@@ -98,7 +104,7 @@ pipeline {
         }
 
         stage('Smoke test') {
-            when { expression { params.DEPLOY } }
+            when { expression { params.DEPLOY != false } }
             steps {
                 sh '''
                     set -e
@@ -127,8 +133,8 @@ pipeline {
     post {
         success {
             script {
-                if (params.DEPLOY) {
-                    echo "FE đang chạy: http://localhost:${params.FE_PORT}/ (container ${env.CONTAINER})"
+                if (params.DEPLOY != false) {
+                    echo "FE đang chạy: http://localhost:${env.FE_PORT}/ (container ${env.CONTAINER})"
                 } else {
                     echo "Build FE thành công. Tải dist/ trong mục Artifacts của build #${env.BUILD_NUMBER}."
                 }
