@@ -12,19 +12,24 @@ Frontend ShopDA: ứng dụng single-page React 18 + Vite 6 (JavaScript/JSX thu�
 npm install
 npm run dev       # Vite dev server ở http://localhost:5173 (proxy /api và /ws tới gateway)
 npm run build     # build production ra dist/
-npm run preview   # chạy thử bản build trong dist/
+npm run preview   # chạy thử dist/ ở http://localhost:4173 (cùng proxy /api, /ws như dev)
 ```
 
 Chưa cấu hình test runner, linter hay formatter.
 
-File `.env` đặt `VITE_GATEWAY_URL` (URL gốc của gateway). Gateway backend phải đang chạy thì app mới hoạt động.
+File `.env` đặt `VITE_GATEWAY_URL`. Biến này là đích proxy của Vite và được dùng để hiển thị trong thông báo lỗi; request **không** gọi thẳng URL này. Gateway backend phải đang chạy thì app mới hoạt động.
+
+**Jenkins (job `fe_shopDA`, `Jenkinsfile`):**
+- Các bước: `npm ci` → `npm run build` → build image nginx (`Dockerfile`, `deploy/nginx/default.conf.template`) → chạy container `shopda-fe` ở `http://localhost:3000` → smoke test `/`, `/api`, `/ws`.
+- Tham số job: `FE_PORT`, `GATEWAY_UPSTREAM` (mặc định `host.docker.internal:8080`), `DEPLOY`.
 
 Dependency ngoài React: `@stomp/stompjs` (client STOMP cho thông báo realtime).
 
 ## Kiến trúc
 
 ### Truy cập gateway và CORS (`vite.config.js`, `src/api/gatewayClient.js`)
-- Ở môi trường dev (`import.meta.env.DEV`), request dùng đường dẫn tương đối (`/api/...`) và đi qua Vite proxy. Proxy **xoá header `Origin`** để bộ xử lý CORS của Spring Security ở các service backend không trả về 403. Ở bản build production, request đi thẳng tới `VITE_GATEWAY_URL`.
+- Request **luôn** dùng đường dẫn tương đối, cùng origin với trang: `/api/...`, và WebSocket `/ws/notice`. Dev và `preview` đi qua Vite proxy; production đi qua nginx trong container `shopda-fe`. Cả hai proxy đều **xoá header `Origin`** để bộ xử lý CORS của Spring Security ở các service backend không trả về 403.
+- Không gọi thẳng `http://localhost:8080` từ code. Chỉ đặt `VITE_API_BASE_URL` khi FE được host ở nơi không có reverse proxy (khi đó gọi thẳng gateway và phụ thuộc CORS).
 - **Mọi lời gọi HTTP phải đi qua `gatewayFetch(path, options, retry)`**. Hàm này:
   - gắn `Authorization: Bearer <accessToken>` (trừ `/api/v1/auth/login` và `/refresh`),
   - đặt `Content-Type` JSON, trừ khi body là `FormData`,
