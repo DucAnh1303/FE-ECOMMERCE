@@ -5,6 +5,15 @@ import { CheckoutModal } from '../../components/CheckoutModal';
 import { orderService } from '../../services/orderService';
 import { productService } from '../../services/productService';
 
+// So khớp từ khoá với tên hoặc mô tả sản phẩm (dùng khi lọc trong 1 danh mục)
+function matchesKeyword(product, keyword) {
+  const q = (keyword || '').trim().toLowerCase();
+  if (!q) return true;
+  return [product?.proName, product?.proDes].some((v) =>
+    String(v || '').toLowerCase().includes(q)
+  );
+}
+
 // Màn hình trang chủ hiển thị danh mục và danh sách sản phẩm
 export function GroundPage({
   cart = [],
@@ -35,7 +44,12 @@ export function GroundPage({
   const [appliedKeyword, setAppliedKeyword] = useState('');
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
-  const [pageMeta, setPageMeta] = useState({ total: 0, page: 0, pageSize: 20 });
+  const [pageMeta, setPageMeta] = useState({
+    total: 0,
+    page: 0,
+    pageSize: 20,
+    hasTotal: false,
+  });
 
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [searchingApi, setSearchingApi] = useState(false);
@@ -55,6 +69,8 @@ export function GroundPage({
   const [loadingOrders, setLoadingOrders] = useState(false);
 
   const searchInputRef = useRef(null);
+  // Id của request gần nhất: bỏ qua response cũ về muộn để không ghi đè kết quả mới
+  const latestRequestRef = useRef(0);
 
   const isAdmin =
     Array.isArray(user?.roles) &&
@@ -102,11 +118,14 @@ export function GroundPage({
   }, [isAnyModalOpen]);
 
   /**
-   * Gọi trực tiếp API GET /api/v1/product?page={page}&size={size}&keyword={keyword}
-   * tương ứng với ProductController.getAllProducts(ProductSearch search) -> PageResponseDto<ProductDto>
+   * Tải danh sách sản phẩm theo bộ lọc hiện tại:
+   * - Tất cả danh mục: GET /api/v1/product?page={page}&size={size}&keyword={keyword}
+   *   (ProductController.getAllProducts(ProductSearch search) -> PageResponseDto<ProductDto>)
+   * - Theo danh mục: GET /api/v1/product/category/{categoryId}, lọc tiếp theo từ khoá tại client
    */
-  const fetchProductsFromApi = useCallback(
-    async ({ kw = appliedKeyword, pg = page, sz = size, showSkeleton = false } = {}) => {
+  const loadProducts = useCallback(
+    async ({ kw = '', pg = 1, sz = 20, categoryId = 'ALL', showSkeleton = false }) => {
+      const requestId = ++latestRequestRef.current;
       if (showSkeleton) {
         setLoadingProducts(true);
       } else {
@@ -115,129 +134,134 @@ export function GroundPage({
       setApiError('');
 
       try {
-        const pageRes = await productService.getAllProducts({
-          keyword: kw,
-          page: pg,
-          size: sz,
-        });
-        setProducts(pageRes.items);
-        setPageMeta({
-          total: pageRes.total,
-          page: pageRes.page,
-          pageSize: pageRes.pageSize,
-        });
+        if (categoryId === 'ALL') {
+          const pageRes = await productService.getAllProducts({
+            keyword: kw,
+            page: pg,
+            size: sz,
+          });
+          if (requestId !== latestRequestRef.current) return;
+          setProducts(pageRes.items);
+          setPageMeta({
+            total: pageRes.total,
+            page: pageRes.page,
+            pageSize: pageRes.pageSize,
+            hasTotal: pageRes.hasTotal,
+          });
+        } else {
+          const catProds = await productService.getProductsByCategoryId(categoryId);
+          if (requestId !== latestRequestRef.current) return;
+          const filtered = catProds.filter((p) => matchesKeyword(p, kw));
+          setProducts(filtered);
+          setPageMeta({
+            total: filtered.length,
+            page: 0,
+            pageSize: filtered.length || sz,
+            hasTotal: true,
+          });
+        }
       } catch (err) {
+        if (requestId !== latestRequestRef.current) return;
         setApiError(
           err?.message ||
-          `Không thể gọi API tìm kiếm sản phẩm (${GATEWAY_BASE_URL}/api/v1/product).`
+          'Không thể tải danh sách sản phẩm (/api/v1/product). Vui lòng thử lại.'
         );
       } finally {
-        setLoadingProducts(false);
-        setSearchingApi(false);
+        if (requestId === latestRequestRef.current) {
+          setLoadingProducts(false);
+          setSearchingApi(false);
+        }
       }
     },
-    [appliedKeyword, page, size]
+    []
   );
 
   // Tải danh mục & trang sản phẩm đầu tiên khi vào Ground
   useEffect(() => {
-    let mounted = true;
-    async function initLoad() {
-      setLoadingProducts(true);
-      try {
-        const [pageRes, cats] = await Promise.all([
-          productService.getAllProducts({ keyword: '', page: 1, size: 20 }),
-          productService.getAllCategories().catch(() => []),
-        ]);
-        if (!mounted) return;
-        setProducts(pageRes.items);
-        setPageMeta({
-          total: pageRes.total,
-          page: pageRes.page,
-          pageSize: pageRes.pageSize,
-        });
-        setCategories(Array.isArray(cats) ? cats : []);
-      } catch (err) {
-        if (!mounted) return;
-        setApiError(
-          err?.message ||
-          `Không thể tải danh sách sản phẩm từ Gateway (${GATEWAY_BASE_URL}/api/v1/product).`
-        );
-      } finally {
-        if (mounted) setLoadingProducts(false);
-      }
-    }
-    initLoad();
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    loadProducts({ kw: '', pg: 1, sz: 20, categoryId: 'ALL', showSkeleton: true });
+    productService
+      .getAllCategories()
+      .then((cats) => setCategories(Array.isArray(cats) ? cats : []))
+      .catch(() => setCategories([]));
+  }, [loadProducts]);
+
+  // Tải lại đúng bộ lọc đang xem (sau khi đặt hàng, bấm "Thử tải lại"...)
+  const reloadCurrentProducts = (showSkeleton = false) =>
+    loadProducts({
+      kw: appliedKeyword,
+      pg: page,
+      sz: size,
+      categoryId: selectedCategoryId,
+      showSkeleton,
+    });
+
+  // Áp dụng từ khoá (giữ nguyên danh mục đang chọn) và quay về trang 1
+  const applySearch = (rawKeyword) => {
+    const kw = rawKeyword.trim();
+    setAppliedKeyword(kw);
+    setPage(1);
+    loadProducts({ kw, pg: 1, sz: size, categoryId: selectedCategoryId });
+  };
 
   // Chỉ thực hiện tìm kiếm qua API khi nhấn Enter hoặc bấm nút "Tìm kiếm"
   const handleSearchSubmit = (e) => {
     e.preventDefault();
+    if (!canSubmitSearch) return;
+    applySearch(keywordInput);
+  };
+
+  const handleClearSearch = () => {
+    setKeywordInput('');
+    searchInputRef.current?.focus();
+    if (appliedKeyword) applySearch('');
+  };
+
+  // Xoá toàn bộ bộ lọc: từ khoá, danh mục, trang
+  const handleResetFilters = () => {
+    setKeywordInput('');
+    setAppliedKeyword('');
     setSelectedCategoryId('ALL');
     setPage(1);
-    setAppliedKeyword(keywordInput);
-    fetchProductsFromApi({ kw: keywordInput, pg: 1, sz: size, showSkeleton: false });
+    loadProducts({ kw: '', pg: 1, sz: size, categoryId: 'ALL' });
   };
 
   // Đổi trang hoặc kích thước trang (PageRequestDto: page, size)
   const handleChangePage = (nextPage) => {
     if (nextPage < 1) return;
     setPage(nextPage);
-    fetchProductsFromApi({
-      kw: appliedKeyword,
-      pg: nextPage,
-      sz: size,
-      showSkeleton: false,
-    });
+    loadProducts({ kw: appliedKeyword, pg: nextPage, sz: size, categoryId: 'ALL' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleChangeSize = (nextSize) => {
     setSize(nextSize);
     setPage(1);
-    fetchProductsFromApi({
+    loadProducts({ kw: appliedKeyword, pg: 1, sz: nextSize, categoryId: 'ALL' });
+  };
+
+  // Lọc theo danh mục, vẫn giữ từ khoá đang tìm
+  const handleSelectCategory = (categoryId) => {
+    setSelectedCategoryId(categoryId);
+    setPage(1);
+    loadProducts({
       kw: appliedKeyword,
       pg: 1,
-      sz: nextSize,
-      showSkeleton: false,
+      sz: size,
+      categoryId,
+      showSkeleton: true,
     });
   };
 
-  // Khi lọc theo category -> gọi API /api/v1/product/category/{categoryId} hoặc gọi lại getAllProducts(ProductSearch)
-  const handleSelectCategory = async (categoryId) => {
-    setSelectedCategoryId(categoryId);
-    setLoadingProducts(true);
-    setApiError('');
-    try {
-      if (categoryId === 'ALL') {
-        const pageRes = await productService.getAllProducts({
-          keyword: appliedKeyword,
-          page,
-          size,
-        });
-        setProducts(pageRes.items);
-        setPageMeta({
-          total: pageRes.total,
-          page: pageRes.page,
-          pageSize: pageRes.pageSize,
-        });
-      } else {
-        const catProds = await productService.getProductsByCategoryId(categoryId);
-        setProducts(catProds);
-        setPageMeta({
-          total: catProds.length,
-          page: 0,
-          pageSize: catProds.length || size,
-        });
-      }
-    } catch (err) {
-      setApiError(err?.message || 'Lỗi khi lọc sản phẩm theo danh mục');
-    } finally {
-      setLoadingProducts(false);
-    }
-  };
+  const trimmedKeywordInput = keywordInput.trim();
+  // Cho phép submit khi có từ khoá mới, hoặc submit ô trống để bỏ tìm kiếm đang áp dụng
+  const canSubmitSearch =
+    !searchingApi && (trimmedKeywordInput !== '' || appliedKeyword !== '');
+  const isFiltering = appliedKeyword !== '' || selectedCategoryId !== 'ALL';
+  const totalPages =
+    pageMeta.hasTotal && size > 0 ? Math.max(1, Math.ceil(pageMeta.total / size)) : null;
+  const hasNextPage =
+    products.length >= size && (!pageMeta.hasTotal || page * size < pageMeta.total);
+  const resultCount = pageMeta.hasTotal ? pageMeta.total : products.length;
 
   // Tự động tiếp tục tiến trình mua hàng sau khi user vừa login từ authLogin quay về Ground
   useEffect(() => {
@@ -395,58 +419,48 @@ export function GroundPage({
         onOpenMyOrders={handleOpenMyOrders}
       >
         {/* Thanh tìm kiếm sản phẩm hiển thị trên GroundPage */}
-        <form className="navbar-search" onSubmit={handleSearchSubmit}>
-            <div className="search-input-container">
-              <span className="search-icon">🔍</span>
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder="Nhập tên hoặc mô tả sản phẩm rồi nhấn Enter hoặc bấm Tìm kiếm..."
-                value={keywordInput}
-                onChange={(e) => setKeywordInput(e.target.value)}
-              />
-              {keywordInput && (
-                <button
-                  type="button"
-                  className="btn-clear-search"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                  }}
-                  onClick={() => {
-                    setKeywordInput('');
-                    searchInputRef.current?.focus();
-                    if (appliedKeyword) {
-                      setAppliedKeyword('');
-                      setPage(1);
-                      productService
-                        .getAllProducts({ keyword: '', page: 1, size })
-                        .then((pageRes) => {
-                          setProducts(pageRes.items);
-                          setPageMeta({
-                            total: pageRes.total,
-                            page: pageRes.page,
-                            pageSize: pageRes.pageSize,
-                          });
-                        })
-                        .catch(() => { });
-                    }
-                  }}
-                  tabIndex={-1}
-                  title="Xoá từ khoá"
-                >
-                  ✕
-                </button>
-              )}
+        <form className="navbar-search" role="search" onSubmit={handleSearchSubmit}>
+          <div className="search-input-container">
+            <span className="search-icon" aria-hidden="true">🔍</span>
+            <input
+              ref={searchInputRef}
+              type="search"
+              enterKeyHint="search"
+              aria-label="Tìm kiếm sản phẩm"
+              placeholder="Tìm theo tên hoặc mô tả sản phẩm..."
+              value={keywordInput}
+              onChange={(e) => setKeywordInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && keywordInput) {
+                  e.preventDefault();
+                  handleClearSearch();
+                }
+              }}
+            />
+            {keywordInput && (
               <button
-                type="submit"
-                className={`btn-search-submit ${keywordInput.trim() ? 'has-text' : 'is-empty'
-                  } ${searchingApi ? 'is-acting' : ''}`}
-                disabled={!keywordInput.trim() || searchingApi}
+                type="button"
+                className="btn-clear-search"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleClearSearch}
+                tabIndex={-1}
+                title="Xoá từ khoá"
+                aria-label="Xoá từ khoá"
               >
-                Tìm kiếm
+                ✕
               </button>
-            </div>
-          </form>
+            )}
+            <button
+              type="submit"
+              className={`btn-search-submit ${canSubmitSearch ? 'has-text' : 'is-empty'} ${
+                searchingApi ? 'is-acting' : ''
+              }`}
+              disabled={!canSubmitSearch}
+            >
+              {searchingApi ? 'Đang tìm...' : 'Tìm kiếm'}
+            </button>
+          </div>
+        </form>
       </AppNavbar>
 
       {/* Banner trạng thái xác thực & hướng dẫn luồng hoạt động */}
@@ -498,16 +512,35 @@ export function GroundPage({
             <button
               type="button"
               className="btn-secondary"
-              onClick={() =>
-                fetchProductsFromApi({
-                  kw: appliedKeyword,
-                  pg: page,
-                  sz: size,
-                  showSkeleton: true,
-                })
-              }
+              onClick={() => reloadCurrentProducts(true)}
             >
               🔄 Thử tải lại
+            </button>
+          </div>
+        )}
+
+        {/* Tóm tắt kết quả tìm kiếm / bộ lọc đang áp dụng */}
+        {isFiltering && !loadingProducts && (
+          <div className="search-summary" aria-live="polite">
+            <span>
+              {appliedKeyword ? (
+                <>
+                  Kết quả tìm kiếm cho <strong>“{appliedKeyword}”</strong>
+                  {selectedCategoryId !== 'ALL' && (
+                    <>
+                      {' '}trong danh mục <strong>{getCategoryName(selectedCategoryId)}</strong>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  Danh mục <strong>{getCategoryName(selectedCategoryId)}</strong>
+                </>
+              )}
+              <span className="search-summary-count"> · {resultCount} sản phẩm</span>
+            </span>
+            <button type="button" className="btn-link" onClick={handleResetFilters}>
+              Xoá bộ lọc
             </button>
           </div>
         )}
@@ -520,29 +553,41 @@ export function GroundPage({
           </div>
         ) : products.length === 0 ? (
           <div className="empty-state">
-            <h3>Không tìm thấy sản phẩm nào từ API</h3>
+            <h3>Không tìm thấy sản phẩm nào</h3>
             <p>
-              Không có sản phẩm khớp với từ khoá{' '}
-              <code>{appliedKeyword || '(trống)'}</code> trên trang {page}.
+              {appliedKeyword ? (
+                <>
+                  Không có sản phẩm nào khớp với từ khoá <code>{appliedKeyword}</code>
+                  {selectedCategoryId !== 'ALL' && (
+                    <> trong danh mục <strong>{getCategoryName(selectedCategoryId)}</strong></>
+                  )}
+                  {selectedCategoryId === 'ALL' && page > 1 && <> ở trang {page}</>}. Hãy thử
+                  từ khoá khác.
+                </>
+              ) : selectedCategoryId !== 'ALL' ? (
+                'Danh mục này hiện chưa có sản phẩm.'
+              ) : page > 1 ? (
+                `Trang ${page} không có sản phẩm.`
+              ) : (
+                'Hiện chưa có sản phẩm nào.'
+              )}
             </p>
-            {(appliedKeyword || page > 1) && (
+            {(isFiltering || page > 1) && (
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => {
-                  setKeywordInput('');
-                  setAppliedKeyword('');
-                  setPage(1);
-                  fetchProductsFromApi({ kw: '', pg: 1, sz: size });
-                }}
+                onClick={handleResetFilters}
               >
-                Xem lại trang 1 (Tất cả sản phẩm)
+                Xem tất cả sản phẩm
               </button>
             )}
           </div>
         ) : (
           <>
-            <div className="product-grid">
+            <div
+              className={`product-grid ${searchingApi ? 'is-refreshing' : ''}`}
+              aria-busy={searchingApi}
+            >
               {products.map((product) => {
                 const outOfStock = product.proStock <= 0;
                 const imgUrl = productService.getImageUrl(product.proImg, product.proImgUrl);
@@ -641,8 +686,15 @@ export function GroundPage({
         {selectedCategoryId === 'ALL' && !loadingProducts && (
           <div className="pagination-bar">
             <div className="pagination-info">
-              Hiển thị <strong>{products.length}</strong> sản phẩm (Trang{' '}
-              <strong>{page}</strong> • size = <strong>{size}</strong>)
+              Hiển thị <strong>{products.length}</strong>
+              {pageMeta.hasTotal && (
+                <>
+                  {' '}/ <strong>{pageMeta.total}</strong>
+                </>
+              )}{' '}
+              sản phẩm
+              {appliedKeyword && <> cho “{appliedKeyword}”</>} (Trang <strong>{page}</strong>
+              {totalPages && <> / {totalPages}</>})
             </div>
 
             <div className="pagination-controls">
@@ -650,6 +702,7 @@ export function GroundPage({
                 <span>Số SP / trang:</span>
                 <select
                   value={size}
+                  disabled={searchingApi}
                   onChange={(e) => handleChangeSize(Number(e.target.value))}
                 >
                   <option value={8}>8</option>
@@ -667,11 +720,14 @@ export function GroundPage({
               >
                 ← Trang trước
               </button>
-              <span className="page-indicator">Trang {page}</span>
+              <span className="page-indicator">
+                Trang {page}
+                {totalPages && ` / ${totalPages}`}
+              </span>
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={products.length < size || searchingApi}
+                disabled={!hasNextPage || searchingApi}
                 onClick={() => handleChangePage(page + 1)}
               >
                 Trang sau →
@@ -905,11 +961,11 @@ export function GroundPage({
           items={checkoutItems}
           onClose={() => {
             setCheckoutItems(null);
-            fetchProductsFromApi({ kw: appliedKeyword, pg: page, sz: size });
+            reloadCurrentProducts();
           }}
           onOrderSuccess={() => {
             if (onClearCart) onClearCart();
-            fetchProductsFromApi({ kw: appliedKeyword, pg: page, sz: size });
+            reloadCurrentProducts();
           }}
         />
       )}

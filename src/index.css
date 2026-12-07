@@ -429,6 +429,42 @@ code {
   margin-bottom: 24px;
 }
 
+/* Đang tìm kiếm / đổi trang: làm mờ kết quả cũ thay vì để nguyên như chưa có gì xảy ra */
+.product-grid.is-refreshing {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+/* Dòng tóm tắt kết quả tìm kiếm / bộ lọc */
+.search-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.search-summary strong {
+  word-break: break-word;
+}
+
+.search-summary-count {
+  color: var(--muted);
+}
+
+.btn-search-submit:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .product-card {
   background: var(--surface);
   border: 1px solid var(--border);

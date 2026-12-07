@@ -25,6 +25,8 @@ function normalizePageResponse(res, fallbackPage = 1, fallbackSize = 20) {
       page: res.page ?? Math.max(0, fallbackPage - 1),
       pageSize: res.pageSize ?? fallbackSize,
       items: res.items,
+      // true khi BE trả về tổng số bản ghi -> dùng để tính tổng số trang
+      hasTotal: typeof res.total === 'number',
     };
   }
   if (Array.isArray(res)) {
@@ -34,6 +36,7 @@ function normalizePageResponse(res, fallbackPage = 1, fallbackSize = 20) {
       page: Math.max(0, fallbackPage - 1),
       pageSize: fallbackSize,
       items: res,
+      hasTotal: false,
     };
   }
   return {
@@ -41,6 +44,7 @@ function normalizePageResponse(res, fallbackPage = 1, fallbackSize = 20) {
     page: 0,
     pageSize: fallbackSize,
     items: [],
+    hasTotal: false,
   };
 }
 
@@ -54,7 +58,7 @@ export const productService = {
    * Mapping với ProductController.getAllProducts(ProductSearch search) -> PageResponseDto<ProductDto>
    *
    * @param {{ keyword?: string, page?: number, size?: number }} search
-   * @returns {Promise<{ total: number, page: number, pageSize: number, items: Array }>}
+   * @returns {Promise<{ total: number, page: number, pageSize: number, items: Array, hasTotal: boolean }>}
    */
   async getAllProducts(search = {}) {
     const page = search.page ?? 1;
