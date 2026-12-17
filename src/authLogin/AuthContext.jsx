@@ -3,12 +3,19 @@ import {
   clearTokens,
   decodeJwtPayload,
   getAccessToken,
+  getRefreshToken,
 } from '../api/gatewayClient';
+
+// Key i18n của thông báo khi phiên kết thúc ngoài ý muốn (LoginPage dịch bằng t())
+const SESSION_END_MESSAGES = {
+  expired: 'auth.sessionExpired',
+  revoked: 'auth.sessionRevoked',
+};
 import { authService } from './authService';
 
 const AuthContext = createContext(null);
 
-export function AuthProvider({ children, onReturnToGround }) {
+export function AuthProvider({ children, onReturnToGround, onSessionEnded }) {
   const [user, setUser] = useState(() => authService.getStoredUser());
   const [accessToken, setAccessToken] = useState(() => getAccessToken());
   const [loading, setLoading] = useState(true);
@@ -41,7 +48,7 @@ export function AuthProvider({ children, onReturnToGround }) {
             setUser(currentUser);
           }
         } catch {
-          clearTokens();
+          clearTokens('expired');
           if (mounted) {
             setUser(null);
             setAccessToken(null);
@@ -73,9 +80,15 @@ export function AuthProvider({ children, onReturnToGround }) {
         setAccessToken(e.detail.accessToken);
       }
     };
-    const handleAuthCleared = () => {
+    const handleAuthCleared = (e) => {
       setAccessToken(null);
       setUser(null);
+      const reason = e.detail?.reason;
+      if (reason && reason !== 'logout') {
+        // Phiên kết thúc ngoài ý muốn → báo lý do và đưa về trang đăng nhập
+        setAuthNotice(SESSION_END_MESSAGES[reason] || SESSION_END_MESSAGES.revoked);
+        if (onSessionEnded) onSessionEnded(reason);
+      }
     };
     window.addEventListener('shopda:token-updated', handleTokenUpdated);
     window.addEventListener('shopda:auth-cleared', handleAuthCleared);
@@ -83,7 +96,7 @@ export function AuthProvider({ children, onReturnToGround }) {
       window.removeEventListener('shopda:token-updated', handleTokenUpdated);
       window.removeEventListener('shopda:auth-cleared', handleAuthCleared);
     };
-  }, []);
+  }, [onSessionEnded]);
 
   // Chủ động hẹn giờ tự động gọi authService.refresh() trước khi accessToken hết hạn 60 giây
   useEffect(() => {
@@ -101,10 +114,25 @@ export function AuthProvider({ children, onReturnToGround }) {
           setAccessToken(refreshed.accessToken);
         }
       } catch {
-        clearTokens();
+        // refreshSession() đã tự đăng xuất nếu phiên kết thúc; lỗi mạng thì để request sau thử lại
       }
     }, msUntilRefresh);
 
+    return () => clearTimeout(timer);
+  }, [accessToken]);
+
+  // Hẹn giờ tự đăng xuất đúng lúc refresh token hết hạn (phiên kết thúc, không refresh được nữa)
+  useEffect(() => {
+    if (!accessToken) return undefined;
+    const refreshExp = decodeJwtPayload(getRefreshToken())?.exp;
+    if (!refreshExp) return undefined;
+    const msLeft = refreshExp * 1000 - Date.now();
+    if (msLeft <= 0) {
+      clearTokens('expired');
+      return undefined;
+    }
+    // setTimeout tối đa ~24.8 ngày; refresh token ngắn hơn nhiều
+    const timer = setTimeout(() => clearTokens('expired'), Math.min(msLeft, 2_147_000_000));
     return () => clearTimeout(timer);
   }, [accessToken]);
 

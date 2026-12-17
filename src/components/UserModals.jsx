@@ -1,5 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { userService } from '../services/userService';
+import { FieldError } from './FieldError';
+import { UserAvatar } from './UserAvatar';
+import { Pagination } from './Pagination';
+import { useI18n } from '../i18n';
+
+// Bộ ký tự cho mật khẩu ngẫu nhiên (bỏ ký tự dễ nhầm: I l 1 O 0)
+const PW_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PW_LOWER = 'abcdefghijkmnopqrstuvwxyz';
+const PW_DIGIT = '23456789';
+const PW_SPECIAL = '!@#$%&*?';
+
+function randomInt(max) {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] % max;
+}
+
+/**
+ * Mật khẩu ngẫu nhiên đáp ứng PASSWORD_REGEX của BE (6–20 ký tự, ≥1 chữ hoa, ≥1 ký tự đặc biệt):
+ * luôn có đủ chữ hoa, chữ thường, số, ký tự đặc biệt rồi trộn ngẫu nhiên.
+ */
+function generateRandomPassword(length = 8) {
+  const all = PW_UPPER + PW_LOWER + PW_DIGIT + PW_SPECIAL;
+  const chars = [PW_UPPER, PW_LOWER, PW_DIGIT, PW_SPECIAL].map((set) => set[randomInt(set.length)]);
+  while (chars.length < length) chars.push(all[randomInt(all.length)]);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+const USER_PAGE_SIZE = 20;
 
 /**
  * Popup Detail & Update / Create cho tài khoản
@@ -11,6 +44,8 @@ export function AccountDetailModal({
   onOpenUserManage,
   onUserUpdated,
 }) {
+  const { t } = useI18n();
+  const [fieldErrors, setFieldErrors] = useState({});
   const [detail, setDetail] = useState(currentUser || null);
   const [ error, setError] = useState('');
   const [mode, setMode] = useState('DETAIL'); // 'DETAIL' | 'UPDATE' | 'CREATE'
@@ -18,13 +53,14 @@ export function AccountDetailModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [formData, setFormData] = useState({
     userName: '',
     nickName: '',
     email: '',
     phone: '',
-    avatarUrl: '',
+    currentPassword: '',
     password: '',
     confirmPassword: '',
   });
@@ -32,7 +68,7 @@ export function AccountDetailModal({
   const fetchDetail = useCallback(async () => {
     setError('');
     try {
-      const data = await userService.getUserDetail(currentUser?.userId);
+      const data = await userService.getMyProfile();
       if (data) {
         setDetail(data);
         setFormData({
@@ -40,13 +76,13 @@ export function AccountDetailModal({
           nickName: data.nickName || '',
           email: data.email || '',
           phone: data.phone || '',
-          avatarUrl: data.avatar || '',
+          currentPassword: '',
           password: '',
           confirmPassword: '',
         });
       }
     } catch (err) {
-      setError(err?.message || 'Không thể tải thông tin tài khoản');
+      setError(err?.message || t('user.loadProfileFailed'));
     }
   }, [currentUser?.userId]);
 
@@ -56,6 +92,7 @@ export function AccountDetailModal({
 
   const handleOpenUpdate = () => {
     setError('');
+    setFieldErrors({});
     setSuccessMsg('');
     setShowPassword(false);
     setShowConfirmPassword(false);
@@ -64,7 +101,7 @@ export function AccountDetailModal({
       nickName: detail?.nickName || '',
       email: detail?.email || '',
       phone: detail?.phone || '',
-      avatarUrl: detail?.avatar || '',
+      currentPassword: '',
       password: '',
       confirmPassword: '',
     });
@@ -73,6 +110,7 @@ export function AccountDetailModal({
 
   const handleOpenCreate = () => {
     setError('');
+    setFieldErrors({});
     setSuccessMsg('');
     setShowPassword(false);
     setShowConfirmPassword(false);
@@ -81,7 +119,7 @@ export function AccountDetailModal({
       nickName: '',
       email: '',
       phone: '',
-      avatarUrl: '',
+      currentPassword: '',
       password: '',
       confirmPassword: '',
     });
@@ -91,27 +129,46 @@ export function AccountDetailModal({
   const handleSubmitForm = async (e) => {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
     setSuccessMsg('');
     setSaving(true);
     try {
       if (mode === 'UPDATE') {
-        const updated = await userService.updateUser(detail.userId, formData);
+        const updated = await userService.updateMyProfile(formData);
         setDetail(updated);
-        setSuccessMsg('Cập nhật thành công!');
+        setSuccessMsg(t('user.updated', { user: updated.userName }));
         setMode('DETAIL');
         if (onUserUpdated) onUserUpdated(updated);
       } else if (mode === 'CREATE') {
         const created = await userService.createUser(formData);
-        setSuccessMsg(`Tạo tài khoản "${created.userName}" thành công!`);
+        setSuccessMsg(t('user.created', { user: created.userName }));
         setMode('DETAIL');
       }
     } catch (err) {
-      const fieldErrors = err?.data?.fields
-        ? Object.values(err.data.fields).join(' | ')
-        : '';
-      setError(fieldErrors || err?.message || 'Thao tác thất bại');
+      setFieldErrors(err?.fields || {});
+      setError(err?.message || t('common.actionFailed'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Chọn ảnh là upload ngay (API riêng, không đi cùng nút "Cập nhật" của form)
+  const handleAvatarChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setSuccessMsg('');
+    setUploadingAvatar(true);
+    try {
+      const updated = await userService.uploadMyAvatar(file);
+      setDetail(updated);
+      setSuccessMsg(t('user.avatarUpdated'));
+      if (onUserUpdated) onUserUpdated(updated);
+    } catch (err) {
+      setError(err?.message || t('common.actionFailed'));
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -126,8 +183,8 @@ export function AccountDetailModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3>{mode === 'DETAIL' ? 'Detail' : mode === 'UPDATE' ? 'Update' : 'Create'}</h3>
-          <button type="button" className="btn-close" onClick={onClose}>
+          <h3>{t(`user.mode.${mode}`)}</h3>
+          <button type="button" className="btn-close" onClick={onClose} aria-label={t('common.close')}>
             ✕
           </button>
         </div>
@@ -148,8 +205,12 @@ export function AccountDetailModal({
           <>
             {/* Phần thông tin Detail sắp xếp theo hàng dọc (1 cột), đã bỏ ID */}
             <div className="user-detail-row-list">
+              <div className="account-avatar-row">
+                <UserAvatar user={detail} className="account-avatar" />
+              </div>
+
               <div className="form-group">
-                <label>Tên đăng nhập</label>
+                <label>{t('user.field.userName')}</label>
                 <input
                   type="text"
                   value={detail?.userName ?? ''}
@@ -160,10 +221,10 @@ export function AccountDetailModal({
               </div>
 
               <div className="form-group">
-                <label>Biệt danh</label>
+                <label>{t('user.field.nickName')}</label>
                 <input
                   type="text"
-                  value={detail?.nickName || 'Chưa cập nhật'}
+                  value={detail?.nickName || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
@@ -171,10 +232,10 @@ export function AccountDetailModal({
               </div>
 
               <div className="form-group">
-                <label>Email</label>
+                <label>{t('user.field.email')}</label>
                 <input
                   type="text"
-                  value={detail?.email || 'Chưa cập nhật'}
+                  value={detail?.email || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
@@ -182,10 +243,10 @@ export function AccountDetailModal({
               </div>
 
               <div className="form-group">
-                <label>Số điện thoại</label>
+                <label>{t('user.field.phone')}</label>
                 <input
                   type="text"
-                  value={detail?.phone || 'Chưa cập nhật'}
+                  value={detail?.phone || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
@@ -193,7 +254,7 @@ export function AccountDetailModal({
               </div>
 
               <div className="form-group">
-                <label>Quyền hạn</label>
+                <label>{t('user.field.roles')}</label>
                 <input
                   type="text"
                   value={rolesText}
@@ -203,16 +264,6 @@ export function AccountDetailModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label>Ảnh đại diện</label>
-                <input
-                  type="text"
-                  value={detail?.avatar || 'Mặc định'}
-                  readOnly
-                  disabled
-                  className="input-fixed-readonly"
-                />
-              </div>
             </div>
 
             <div className={`user-detail-actions ${!isAdmin ? 'user-detail-actions-right' : ''}`}>
@@ -221,7 +272,7 @@ export function AccountDetailModal({
                 className="btn-outline"
                 onClick={handleOpenUpdate}
               >
-                Update
+                {t('user.nav.Update')}
               </button>
               {isAdmin && (
                 <button
@@ -229,7 +280,7 @@ export function AccountDetailModal({
                   className="btn-outline"
                   onClick={handleOpenCreate}
                 >
-                  Create
+                  {t('user.nav.Create')}
                 </button>
               )}
             </div>
@@ -241,84 +292,117 @@ export function AccountDetailModal({
                   className="btn-primary btn-full btn-user-manage"
                   onClick={onOpenUserManage}
                 >
-                  UserManage
+                  {t('user.nav.UserManage')}
                 </button>
               </div>
             )}
           </>
         ) : (
           <form onSubmit={handleSubmitForm} className="user-detail-row-list">
+            {mode === 'UPDATE' && (
+              <div className="account-avatar-row">
+                <UserAvatar user={detail} className="account-avatar" />
+                <div className="account-avatar-actions">
+                  <label className={`btn-outline btn-sm${uploadingAvatar || saving ? ' is-disabled' : ''}`}>
+                    {uploadingAvatar ? t('user.uploadingAvatar') : t('user.changeAvatar')}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleAvatarChange}
+                      disabled={uploadingAvatar || saving}
+                      hidden
+                    />
+                  </label>
+                  <span className="text-muted">{t('user.avatarHint')}</span>
+                </div>
+              </div>
+            )}
+
             <div className="form-group">
-              <label>Tên đăng nhập *</label>
+              <label>{t('user.field.userName')} *</label>
               <input
                 type="text"
                 value={formData.userName}
                 onChange={(e) =>
                   setFormData((p) => ({ ...p, userName: e.target.value }))
                 }
+                aria-invalid={Boolean(fieldErrors.userName)}
                 disabled={mode === 'UPDATE' || saving}
                 className={mode === 'UPDATE' ? 'input-fixed-readonly' : ''}
-                placeholder="Nhập tên đăng nhập..."
+                placeholder={t('user.ph.userName')}
                 required
               />
+              <FieldError name="userName" errors={fieldErrors} />
             </div>
 
             <div className="form-group">
-              <label>Biệt danh</label>
+              <label>{t('user.field.nickName')}</label>
               <input
                 type="text"
                 value={formData.nickName}
                 onChange={(e) =>
                   setFormData((p) => ({ ...p, nickName: e.target.value }))
                 }
+                aria-invalid={Boolean(fieldErrors.nickName)}
                 disabled={saving}
-                placeholder="Nhập biệt danh..."
+                placeholder={t('user.ph.nickName')}
               />
+              <FieldError name="nickName" errors={fieldErrors} />
             </div>
 
             <div className="form-group">
-              <label>Email *</label>
+              <label>{t('user.field.email')} *</label>
               <input
                 type="email"
                 value={formData.email}
                 onChange={(e) =>
                   setFormData((p) => ({ ...p, email: e.target.value }))
                 }
+                aria-invalid={Boolean(fieldErrors.email)}
                 disabled={saving}
                 placeholder="example@domain.com"
                 required
               />
+              <FieldError name="email" errors={fieldErrors} />
             </div>
 
             <div className="form-group">
-              <label>Số điện thoại *</label>
+              <label>{t('user.field.phone')} *</label>
               <input
                 type="text"
                 value={formData.phone}
                 onChange={(e) =>
                   setFormData((p) => ({ ...p, phone: e.target.value }))
                 }
+                aria-invalid={Boolean(fieldErrors.phone)}
                 disabled={saving}
                 placeholder="09xxxxxxxx"
                 required
               />
+              <FieldError name="phone" errors={fieldErrors} />
             </div>
 
-            <div className="form-group">
-              <label>Ảnh đại diện</label>
-              <input
-                type="text"
-                value={formData.avatarUrl}
-                onChange={(e) =>
-                  setFormData((p) => ({ ...p, avatarUrl: e.target.value }))
-                }
-                disabled={saving}
-                placeholder="https://..."
-              />
-            </div>
+
+            {mode === 'UPDATE' && formData.password && (
+              <div className="form-group">
+                <label>{t('user.field.currentPassword')} *</label>
+                <input
+                  type="password"
+                  value={formData.currentPassword}
+                  onChange={(e) =>
+                    setFormData((p) => ({ ...p, currentPassword: e.target.value }))
+                  }
+                  aria-invalid={Boolean(fieldErrors.currentPassword)}
+                  disabled={saving}
+                  autoComplete="current-password"
+                  required
+                />
+                <FieldError name="currentPassword" errors={fieldErrors} />
+              </div>
+            )}
 
             <div className="form-group">
-              <label>Mật khẩu {mode === 'CREATE' ? '*' : ''}</label>
+              <label>{t('user.field.password')} {mode === 'CREATE' ? '*' : ''}</label>
               <div className="password-input-wrap">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -326,11 +410,12 @@ export function AccountDetailModal({
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, password: e.target.value }))
                   }
+                aria-invalid={Boolean(fieldErrors.password)}
                   disabled={saving}
                   placeholder={
                     mode === 'CREATE'
-                      ? 'Nhập mật khẩu...'
-                      : 'Để trống nếu không đổi mật khẩu'
+                      ? t('user.ph.password')
+                      : t('user.ph.passwordKeep')
                   }
                   required={mode === 'CREATE'}
                 />
@@ -342,15 +427,16 @@ export function AccountDetailModal({
                 >
                   <img
                     src={showPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'}
-                    alt={showPassword ? 'Hiện' : 'Ẩn'}
+                    alt={showPassword ? t('common.hidePassword') : t('common.showPassword')}
                     className="pw-eye-icon"
                   />
                 </button>
               </div>
+              <FieldError name="password" errors={fieldErrors} />
             </div>
 
             <div className="form-group">
-              <label>Xác nhận mật khẩu {mode === 'CREATE' ? '*' : ''}</label>
+              <label>{t('user.field.confirmPassword')} {mode === 'CREATE' ? '*' : ''}</label>
               <div className="password-input-wrap">
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
@@ -358,8 +444,9 @@ export function AccountDetailModal({
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, confirmPassword: e.target.value }))
                   }
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
                   disabled={saving}
-                  placeholder="Nhập lại mật khẩu..."
+                  placeholder={t('user.ph.confirmPassword')}
                   required={mode === 'CREATE' || Boolean(formData.password)}
                 />
                 <button
@@ -372,11 +459,12 @@ export function AccountDetailModal({
                     src={
                       showConfirmPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'
                     }
-                    alt={showConfirmPassword ? 'Hiện' : 'Ẩn'}
+                    alt={showConfirmPassword ? t('common.hidePassword') : t('common.showPassword')}
                     className="pw-eye-icon"
                   />
                 </button>
               </div>
+              <FieldError name="confirmPassword" errors={fieldErrors} />
             </div>
 
             <div className="modal-actions">
@@ -389,10 +477,10 @@ export function AccountDetailModal({
                 }}
                 disabled={saving}
               >
-                Detail
+                {t('user.nav.Detail')}
               </button>
               <button type="submit" className="btn-primary" disabled={saving}>
-                {saving ? 'Đang lưu...' : mode === 'UPDATE' ? 'Update' : 'Create'}
+                {saving ? t('common.saving') : t(`user.action.${mode}`)}
               </button>
             </div>
           </form>
@@ -402,14 +490,29 @@ export function AccountDetailModal({
   );
 }
 
+const EMPTY_MANAGE_FORM = {
+  userName: '',
+  nickName: '',
+  email: '',
+  phone: '',
+  password: '',
+  confirmPassword: '',
+};
+
+/** ADMIN gốc (seed) — BE không cho đặt lại mật khẩu hay xoá */
+const ROOT_ADMIN_ID = 1;
+
 /**
- * Popup UserManage (Chỉ dành cho ADMIN)
+ * Popup UserManage (Chỉ dành cho ADMIN): xem, tạo tài khoản, đặt lại mật khẩu, xoá.
+ * ADMIN không sửa hồ sơ/ảnh đại diện của người khác (chỉ chính chủ sửa qua "Thông tin tài khoản").
  */
-export function UserManageModal({ onClose }) {
+export function UserManageModal({ currentUserId, onClose }) {
+  const { t } = useI18n();
+  const [fieldErrors, setFieldErrors] = useState({});
   const [users, setUsers] = useState([]);
-  const [pageMeta, setPageMeta] = useState({ total: 0, page: 0, pageSize: 20 });
+  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [size] = useState(20);
+  const size = USER_PAGE_SIZE;
   const [searchForm, setSearchForm] = useState({
     username: '',
     email: '',
@@ -420,20 +523,13 @@ export function UserManageModal({ onClose }) {
   const [successMsg, setSuccessMsg] = useState('');
 
   const [selectedUserDetail, setSelectedUserDetail] = useState(null);
-  const [activeAction, setActiveAction] = useState('LIST'); // 'LIST' | 'VIEW_DETAIL' | 'CREATE' | 'UPDATE'
+  const [activeAction, setActiveAction] = useState('LIST'); // 'LIST' | 'VIEW_DETAIL' | 'CREATE' | 'PASSWORD'
   const [saving, setSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordCopied, setPasswordCopied] = useState(false);
 
-  const [formData, setFormData] = useState({
-    userName: '',
-    nickName: '',
-    email: '',
-    phone: '',
-    avatarUrl: '',
-    password: '',
-    confirmPassword: '',
-  });
+  const [formData, setFormData] = useState(EMPTY_MANAGE_FORM);
 
   const loadUserList = useCallback(
     async (pg = page, filters = searchForm) => {
@@ -448,13 +544,10 @@ export function UserManageModal({ onClose }) {
           phone: filters.phone,
         });
         setUsers(res.items);
-        setPageMeta({
-          total: res.total,
-          page: res.page,
-          pageSize: res.pageSize,
-        });
+        setTotal(res.total);
+        setPage(pg);
       } catch (err) {
-        setError(err?.message || 'Không thể tải danh sách người dùng.');
+        setError(err?.message || t('user.loadListFailed'));
       } finally {
         setLoading(false);
       }
@@ -485,79 +578,91 @@ export function UserManageModal({ onClose }) {
     }
   };
 
-  const handleStartCreate = () => {
+  const openForm = (action, form) => {
     setError('');
+    setFieldErrors({});
     setSuccessMsg('');
     setShowPassword(false);
     setShowConfirmPassword(false);
-    setFormData({
-      userName: '',
-      nickName: '',
-      email: '',
-      phone: '',
-      avatarUrl: '',
-      password: '',
-      confirmPassword: '',
-    });
-    setActiveAction('CREATE');
+    setFormData(form);
+    setActiveAction(action);
   };
 
-  const handleStartUpdate = (u) => {
-    setError('');
-    setSuccessMsg('');
-    setShowPassword(false);
-    setShowConfirmPassword(false);
-    setSelectedUserDetail(u);
-    setFormData({
-      userName: u.userName || '',
-      nickName: u.nickName || '',
-      email: u.email || '',
-      phone: u.phone || '',
-      avatarUrl: u.avatar || '',
-      password: '',
-      confirmPassword: '',
-    });
-    setActiveAction('UPDATE');
+  const handleStartCreate = () => openForm('CREATE', EMPTY_MANAGE_FORM);
+
+  // Đặt lại mật khẩu: tự tạo sẵn mật khẩu ngẫu nhiên 8 ký tự (điền cả ô xác nhận) và hiện ra
+  // để ADMIN xem/sao chép; vẫn sửa tay được, nút 👁 để ẩn/hiện
+  const fillGeneratedPassword = () => {
+    const pw = generateRandomPassword(8);
+    setFormData((p) => ({ ...p, password: pw, confirmPassword: pw }));
+    setShowPassword(true);
+    setShowConfirmPassword(true);
+    setPasswordCopied(false);
   };
+
+  const handleStartResetPassword = (u) => {
+    setSelectedUserDetail(u);
+    openForm('PASSWORD', { ...EMPTY_MANAGE_FORM, userName: u.userName || '' });
+    fillGeneratedPassword();
+  };
+
+  const handleCopyPassword = async () => {
+    try {
+      await navigator.clipboard.writeText(formData.password);
+      setPasswordCopied(true);
+      setTimeout(() => setPasswordCopied(false), 2000);
+    } catch {
+      // Clipboard bị chặn (http không phải localhost...) → ADMIN tự bôi đen sao chép
+    }
+  };
+
+  const canResetPassword = (u) => u.userId !== ROOT_ADMIN_ID;
+  const canDelete = (u) => u.userId !== ROOT_ADMIN_ID && u.userId !== currentUserId;
 
   const handleSaveUser = async (e) => {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
     setSuccessMsg('');
     setSaving(true);
     try {
       if (activeAction === 'CREATE') {
         const created = await userService.createUser(formData);
-        setSuccessMsg(`Đã tạo tài khoản "${created.userName}" thành công!`);
-        setActiveAction('LIST');
-        loadUserList(page, searchForm);
-      } else if (activeAction === 'UPDATE' && selectedUserDetail) {
-        const updated = await userService.updateUser(
-          selectedUserDetail.userId,
-          formData
-        );
-        setSuccessMsg(`Đã cập nhật tài khoản "${updated.userName}" thành công!`);
-        setActiveAction('LIST');
-        loadUserList(page, searchForm);
+        setSuccessMsg(t('user.created', { user: created.userName }));
+      } else if (activeAction === 'PASSWORD' && selectedUserDetail) {
+        await userService.resetUserPassword(selectedUserDetail.userId, formData);
+        setSuccessMsg(t('user.passwordReset', { user: selectedUserDetail.userName }));
       }
+      setActiveAction('LIST');
+      loadUserList(page, searchForm);
     } catch (err) {
-      const fieldErrors = err?.data?.fields
-        ? Object.values(err.data.fields).join(' | ')
-        : '';
-      setError(fieldErrors || err?.message || 'Không thể lưu thông tin người dùng');
+      setFieldErrors(err?.fields || {});
+      setError(err?.message || t('common.actionFailed'));
     } finally {
       setSaving(false);
     }
   };
 
-  const headerTitle =
-    activeAction === 'LIST'
-      ? 'Manage'
-      : activeAction === 'VIEW_DETAIL'
-        ? 'Detail'
-        : activeAction === 'CREATE'
-          ? 'Create'
-          : 'Update';
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(t('user.deleteConfirm', { user: u.userName }))) return;
+    setError('');
+    setSuccessMsg('');
+    setSaving(true);
+    try {
+      await userService.deleteUser(u.userId);
+      setSuccessMsg(t('user.deleted', { user: u.userName }));
+      setActiveAction('LIST');
+      // Xoá phần tử cuối của trang → lùi một trang
+      const nextPage = users.length === 1 && page > 1 ? page - 1 : page;
+      loadUserList(nextPage, searchForm);
+    } catch (err) {
+      setError(err?.message || t('common.actionFailed'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const headerTitle = t(`user.mode.${activeAction}`);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -567,7 +672,7 @@ export function UserManageModal({ onClose }) {
       >
         <div className="modal-header">
           <h3>{headerTitle}</h3>
-          <button type="button" className="btn-close" onClick={onClose}>
+          <button type="button" className="btn-close" onClick={onClose} aria-label={t('common.close')}>
             ✕
           </button>
         </div>
@@ -589,7 +694,7 @@ export function UserManageModal({ onClose }) {
             <form onSubmit={handleSearchSubmit} className="user-search-bar">
               <input
                 type="text"
-                placeholder="Username..."
+                placeholder={t('user.ph.searchUserName')}
                 value={searchForm.username}
                 onChange={(e) =>
                   setSearchForm((p) => ({ ...p, username: e.target.value }))
@@ -597,7 +702,7 @@ export function UserManageModal({ onClose }) {
               />
               <input
                 type="text"
-                placeholder="Email..."
+                placeholder={t('user.ph.searchEmail')}
                 value={searchForm.email}
                 onChange={(e) =>
                   setSearchForm((p) => ({ ...p, email: e.target.value }))
@@ -605,21 +710,21 @@ export function UserManageModal({ onClose }) {
               />
               <input
                 type="text"
-                placeholder="Số điện thoại..."
+                placeholder={t('user.ph.searchPhone')}
                 value={searchForm.phone}
                 onChange={(e) =>
                   setSearchForm((p) => ({ ...p, phone: e.target.value }))
                 }
               />
               <button type="submit" className="btn-primary">
-                Tìm kiếm
+                {t('common.search')}
               </button>
               <button
                 type="button"
                 className="btn-outline"
                 onClick={handleStartCreate}
               >
-                Create
+                {t('user.nav.Create')}
               </button>
             </form>
 
@@ -628,25 +733,25 @@ export function UserManageModal({ onClose }) {
                 <table className="user-manage-table">
                   <thead>
                     <tr>
-                      <th>Username</th>
-                      <th>NickName</th>
-                      <th>Email</th>
-                      <th>Phone</th>
-                      <th>Roles</th>
-                      <th>Thao tác</th>
+                      <th>{t('user.col.userName')}</th>
+                      <th>{t('user.col.nickName')}</th>
+                      <th>{t('user.col.email')}</th>
+                      <th>{t('user.col.phone')}</th>
+                      <th>{t('user.col.roles')}</th>
+                      <th className="user-row-actions">{t('user.col.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {loading ? (
                       <tr>
                         <td colSpan={6} className="user-table-empty-cell">
-                          Đang tải...
+                          {t('common.loading')}
                         </td>
                       </tr>
                     ) : users.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="user-table-empty-cell">
-                          Chưa có tài khoản nào.
+                          {t('user.empty')}
                         </td>
                       </tr>
                     ) : (
@@ -655,8 +760,8 @@ export function UserManageModal({ onClose }) {
                           <td>
                             <strong>{u.userName}</strong>
                           </td>
-                          <td>{u.nickName || '-'}</td>
-                          <td>{u.email || '-'}</td>
+                          <td className="user-cell-wrap">{u.nickName || '-'}</td>
+                          <td className="user-cell-wrap">{u.email || '-'}</td>
                           <td>{u.phone || '-'}</td>
                           <td>
                             <span className="category-badge-inline">
@@ -664,21 +769,31 @@ export function UserManageModal({ onClose }) {
                             </span>
                           </td>
                           <td className="user-row-actions">
+                            <div className="user-row-actions-inner">
                             <button
                               type="button"
                               className="btn-secondary btn-sm"
                               onClick={() => handleViewUserDetail(u)}
                             >
-                              Detail
+                              {t('user.nav.Detail')}
                             </button>
                             <button
                               type="button"
                               className="btn-outline btn-sm"
-                              disabled={u.userId === 1}
-                              onClick={() => handleStartUpdate(u)}
+                              disabled={!canResetPassword(u) || saving}
+                              onClick={() => handleStartResetPassword(u)}
                             >
-                              Update
+                              {t('user.nav.ResetPassword')}
                             </button>
+                            <button
+                              type="button"
+                              className="btn-danger btn-sm"
+                              disabled={!canDelete(u) || saving}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              {t('user.nav.Delete')}
+                            </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -688,39 +803,13 @@ export function UserManageModal({ onClose }) {
               </div>
             </div>
 
-            <div className="pagination-bar user-manage-pagination">
-              <span className="pagination-info">
-                Tổng: <strong>{users.length}</strong> (Trang {page} • size{' '}
-                {pageMeta.pageSize})
-              </span>
-              <div className="pagination-controls">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={page <= 1 || loading}
-                  onClick={() => {
-                    const prev = page - 1;
-                    setPage(prev);
-                    loadUserList(prev, searchForm);
-                  }}
-                >
-                  ← Trang trước
-                </button>
-                <span className="page-indicator">Trang {page}</span>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={users.length < size || loading}
-                  onClick={() => {
-                    const next = page + 1;
-                    setPage(next);
-                    loadUserList(next, searchForm);
-                  }}
-                >
-                  Trang sau →
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={page}
+              pageSize={size}
+              total={total}
+              disabled={loading}
+              onChange={(next) => loadUserList(next, searchForm)}
+            />
           </div>
         )}
 
@@ -728,7 +817,7 @@ export function UserManageModal({ onClose }) {
           <div>
             <div className="user-detail-row-list">
               <div className="form-group">
-                <label>Tên đăng nhập</label>
+                <label>{t('user.field.userName')}</label>
                 <input
                   type="text"
                   value={selectedUserDetail.userName ?? ''}
@@ -738,37 +827,37 @@ export function UserManageModal({ onClose }) {
                 />
               </div>
               <div className="form-group">
-                <label>Biệt danh</label>
+                <label>{t('user.field.nickName')}</label>
                 <input
                   type="text"
-                  value={selectedUserDetail.nickName || 'Chưa cập nhật'}
+                  value={selectedUserDetail.nickName || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
                 />
               </div>
               <div className="form-group">
-                <label>Email</label>
+                <label>{t('user.field.email')}</label>
                 <input
                   type="text"
-                  value={selectedUserDetail.email || 'Chưa cập nhật'}
+                  value={selectedUserDetail.email || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
                 />
               </div>
               <div className="form-group">
-                <label>Số điện thoại</label>
+                <label>{t('user.field.phone')}</label>
                 <input
                   type="text"
-                  value={selectedUserDetail.phone || 'Chưa cập nhật'}
+                  value={selectedUserDetail.phone || t('user.notSet')}
                   readOnly
                   disabled
                   className="input-fixed-readonly"
                 />
               </div>
               <div className="form-group">
-                <label>Quyền hạn</label>
+                <label>{t('user.field.roles')}</label>
                 <input
                   type="text"
                   value={
@@ -789,81 +878,103 @@ export function UserManageModal({ onClose }) {
                 className="btn-secondary"
                 onClick={() => setActiveAction('LIST')}
               >
-                Manage
+                {t('user.nav.Manage')}
               </button>
-              {selectedUserDetail.userId !== 1 && (
+              {canDelete(selectedUserDetail) && (
+                <button
+                  type="button"
+                  className="btn-danger"
+                  disabled={saving}
+                  onClick={() => handleDeleteUser(selectedUserDetail)}
+                >
+                  {t('user.nav.Delete')}
+                </button>
+              )}
+              {canResetPassword(selectedUserDetail) && (
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => handleStartUpdate(selectedUserDetail)}
+                  onClick={() => handleStartResetPassword(selectedUserDetail)}
                 >
-                  Update
+                  {t('user.nav.ResetPassword')}
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {(activeAction === 'CREATE' || activeAction === 'UPDATE') && (
+        {(activeAction === 'CREATE' || activeAction === 'PASSWORD') && (
           <form onSubmit={handleSaveUser} className="user-detail-row-list">
             <div className="form-group">
-              <label>Tên đăng nhập *</label>
+              <label>{t('user.field.userName')} *</label>
               <input
                 type="text"
                 value={formData.userName}
                 onChange={(e) =>
                   setFormData((p) => ({ ...p, userName: e.target.value }))
                 }
-                disabled={activeAction === 'UPDATE' || saving}
-                className={activeAction === 'UPDATE' ? 'input-fixed-readonly' : ''}
-                placeholder="Nhập tên đăng nhập..."
+                aria-invalid={Boolean(fieldErrors.userName)}
+                disabled={activeAction === 'PASSWORD' || saving}
+                className={activeAction === 'PASSWORD' ? 'input-fixed-readonly' : ''}
+                placeholder={t('user.ph.userName')}
                 required
               />
+              <FieldError name="userName" errors={fieldErrors} />
             </div>
 
-            <div className="form-group">
-              <label>Biệt danh</label>
-              <input
-                type="text"
-                value={formData.nickName}
-                onChange={(e) =>
-                  setFormData((p) => ({ ...p, nickName: e.target.value }))
-                }
-                disabled={saving}
-                placeholder="Nhập biệt danh..."
-              />
-            </div>
+            {activeAction === 'CREATE' && (
+              <>
+                <div className="form-group">
+                  <label>{t('user.field.nickName')}</label>
+                  <input
+                    type="text"
+                    value={formData.nickName}
+                    onChange={(e) =>
+                      setFormData((p) => ({ ...p, nickName: e.target.value }))
+                    }
+                    aria-invalid={Boolean(fieldErrors.nickName)}
+                    disabled={saving}
+                    placeholder={t('user.ph.nickName')}
+                  />
+                  <FieldError name="nickName" errors={fieldErrors} />
+                </div>
+
+                <div className="form-group">
+                  <label>{t('user.field.email')} *</label>
+                  <input
+                    type="email"
+                    value={formData.email}
+                    onChange={(e) =>
+                      setFormData((p) => ({ ...p, email: e.target.value }))
+                    }
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    disabled={saving}
+                    placeholder="example@domain.com"
+                    required
+                  />
+                  <FieldError name="email" errors={fieldErrors} />
+                </div>
+
+                <div className="form-group">
+                  <label>{t('user.field.phone')} *</label>
+                  <input
+                    type="text"
+                    value={formData.phone}
+                    onChange={(e) =>
+                      setFormData((p) => ({ ...p, phone: e.target.value }))
+                    }
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    disabled={saving}
+                    placeholder="09xxxxxxxx"
+                    required
+                  />
+                  <FieldError name="phone" errors={fieldErrors} />
+                </div>
+              </>
+            )}
 
             <div className="form-group">
-              <label>Email *</label>
-              <input
-                type="email"
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData((p) => ({ ...p, email: e.target.value }))
-                }
-                disabled={saving}
-                placeholder="example@domain.com"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Số điện thoại *</label>
-              <input
-                type="text"
-                value={formData.phone}
-                onChange={(e) =>
-                  setFormData((p) => ({ ...p, phone: e.target.value }))
-                }
-                disabled={saving}
-                placeholder="09xxxxxxxx"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Mật khẩu {activeAction === 'CREATE' ? '*' : ''}</label>
+              <label>{t(activeAction === 'PASSWORD' ? 'user.field.newPassword' : 'user.field.password')} *</label>
               <div className="password-input-wrap">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -871,31 +982,54 @@ export function UserManageModal({ onClose }) {
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, password: e.target.value }))
                   }
+                aria-invalid={Boolean(fieldErrors.password)}
                   disabled={saving}
-                  placeholder={
-                    activeAction === 'CREATE'
-                      ? 'Nhập mật khẩu...'
-                      : 'Để trống nếu không đổi mật khẩu'
-                  }
-                  required={activeAction === 'CREATE'}
+                  placeholder={t('user.ph.password')}
+                  autoComplete="new-password"
+                  required
                 />
                 <button
                   type="button"
                   className="btn-toggle-pw"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  tabIndex={-1}
+                  aria-label={showPassword ? t('common.hidePassword') : t('common.showPassword')}
+                  title={showPassword ? t('common.hidePassword') : t('common.showPassword')}
                 >
                   <img
                     src={showPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'}
-                    alt={showPassword ? 'Hiện' : 'Ẩn'}
+                    alt=""
                     className="pw-eye-icon"
                   />
                 </button>
               </div>
+              <FieldError name="password" errors={fieldErrors} />
+              {activeAction === 'PASSWORD' && (
+                <>
+                  <div className="pw-generate-actions">
+                    <button
+                      type="button"
+                      className="btn-outline btn-sm"
+                      onClick={fillGeneratedPassword}
+                      disabled={saving}
+                    >
+                      🎲 {t('user.generatePassword')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline btn-sm"
+                      onClick={handleCopyPassword}
+                      disabled={saving || !formData.password}
+                    >
+                      {passwordCopied ? `✓ ${t('user.passwordCopied')}` : `📋 ${t('user.copyPassword')}`}
+                    </button>
+                  </div>
+                  <small className="text-muted">{t('user.generatedPasswordHint')}</small>
+                </>
+              )}
             </div>
 
             <div className="form-group">
-              <label>Xác nhận mật khẩu {activeAction === 'CREATE' ? '*' : ''}</label>
+              <label>{t('user.field.confirmPassword')} *</label>
               <div className="password-input-wrap">
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
@@ -903,9 +1037,10 @@ export function UserManageModal({ onClose }) {
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, confirmPassword: e.target.value }))
                   }
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
                   disabled={saving}
-                  placeholder="Nhập lại mật khẩu..."
-                  required={activeAction === 'CREATE' || Boolean(formData.password)}
+                  placeholder={t('user.ph.confirmPassword')}
+                  required
                 />
                 <button
                   type="button"
@@ -917,11 +1052,12 @@ export function UserManageModal({ onClose }) {
                     src={
                       showConfirmPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'
                     }
-                    alt={showConfirmPassword ? 'Hiện' : 'Ẩn'}
+                    alt={showConfirmPassword ? t('common.hidePassword') : t('common.showPassword')}
                     className="pw-eye-icon"
                   />
                 </button>
               </div>
+              <FieldError name="confirmPassword" errors={fieldErrors} />
             </div>
 
             <div className="modal-actions">
@@ -931,14 +1067,10 @@ export function UserManageModal({ onClose }) {
                 onClick={() => setActiveAction('LIST')}
                 disabled={saving}
               >
-                Manage
+                {t('user.nav.Manage')}
               </button>
               <button type="submit" className="btn-primary" disabled={saving}>
-                {saving
-                  ? 'Đang lưu...'
-                  : activeAction === 'CREATE'
-                    ? 'Create'
-                    : 'Update'}
+                {saving ? t('common.saving') : t(`user.action.${activeAction}`)}
               </button>
             </div>
           </form>

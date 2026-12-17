@@ -53,12 +53,14 @@ Dependency ngoài React: `@stomp/stompjs` (client STOMP cho thông báo realtime
 
 ### Services (`src/services/`)
 Các wrapper mỏng quanh `gatewayFetch`, mỗi file ứng với một service backend; JSDoc của từng hàm ghi rõ endpoint.
-- `productService`: `/api/v1/product/**` (tìm kiếm phân trang, danh mục, sản phẩm của seller, upload ảnh qua `FormData`, tạo URL ảnh). Response phân trang được chuẩn hoá từ `PageResponseDto { total, page, pageSize, items }`; client gửi `page` bắt đầu từ 1. Trường sản phẩm theo tên của backend: `proName`, `proPrice`, `proStock`, `proImg`/`proImgUrl`. Chi tiết sản phẩm được cache trong một `Map` ở cấp module.
-- `orderService`: `/api/v1/order/**`. Tạo đơn sẽ khởi động Saga ở backend (giữ hàng); được thanh toán khi đơn ở trạng thái `STOCK_RESERVED`; huỷ đơn sẽ hoàn kho.
-- `userService`: gọi `/api/v1/user/**`, nếu 404 thì fallback sang `/api/v1/auth/user/**` (cho gateway chưa có route user). Các hàm duyệt vendor (chỉ ADMIN):
+- `productService`: `/api/v1/product/**` (tìm kiếm phân trang, danh mục, sản phẩm của seller, upload ảnh qua `FormData`, tạo URL ảnh). Response phân trang của BE là `PageResponse { total, page, pageSize, totalPages, items }`, `page` bắt đầu từ 1, `size` tối đa 100.
+  - `getAllProducts({ keyword, categoryId, page, size })`; `searchCategories({ page, size })` (bảng admin) và `getAllCategories()` (lấy tối đa 100 cho dropdown/chip).
+  - `getSellerProducts({ page, size, categoryId })` → `GET /api/v1/product/me` (lọc danh mục ở server). Trường sản phẩm theo tên của backend: `proName`, `proPrice`, `proStock`, `proImg`/`proImgUrl`. Chi tiết sản phẩm được cache trong một `Map` ở cấp module.
+- `orderService`: `/api/v1/order/**` (`POST /api/v1/order`, `getMyOrders({ page, size })` → `GET /order/me` trả trang). Tạo đơn sẽ khởi động Saga ở backend (giữ hàng); được thanh toán khi đơn ở trạng thái `STOCK_RESERVED`; huỷ đơn sẽ hoàn kho.
+- `userService`: `/api/v1/user/**` (`/me` cho chính mình, đổi mật khẩu cần `currentPassword`; `uploadMyAvatar(file)` → `PUT /me/avatar`, chỉ ở chế độ "Cập nhật" của "Thông tin tài khoản"; ADMIN chỉ `getUserDetail`, `resetUserPassword` → `PUT /{userId}/password`, `deleteUser` → `DELETE /{userId}`). Ảnh đại diện hiển thị qua `components/UserAvatar.jsx` (chỉ nhận URL `/api/v1/user/...`, còn lại dùng chữ cái đầu). Duyệt vendor (chỉ ADMIN):
   - `getVendorApprovals({ status, page, size })` → `GET /vendor-approvals`
-  - `approveVendor(id)` → `PUT /{id}/approve`
-  - `rejectVendor(id, reason)` → `PUT /{id}/reject`
+  - `approveVendor(id)` → `POST /{id}/approve`
+  - `rejectVendor(id, reason)` → `POST /{id}/reject`
 - `noticeSocket`: client STOMP dùng chung (`@stomp/stompjs`) tới `/ws/notice` qua gateway (dev đi qua Vite proxy `/ws`), gửi Bearer token trong header CONNECT (lấy token mới nhất mỗi lần reconnect). `subscribe(dest, cb)` trả về hàm huỷ đăng ký; hết người nghe hoặc khi `shopda:auth-cleared` thì socket tự đóng.
 
 ### Giao diện
@@ -67,4 +69,18 @@ Các wrapper mỏng quanh `gatewayFetch`, mỗi file ứng với một service b
   - hiện badge số tài khoản chờ duyệt (lấy qua REST `getVendorApprovals`),
   - hiện toast realtime có nút "Xem & duyệt",
   - có menu "Duyệt người bán" mở `VendorApprovalModal` (tab Chờ duyệt / Đã từ chối / Đã duyệt, chấp nhận hoặc từ chối kèm lý do).
-- Toàn bộ style nằm trong một stylesheet global là `src/index.css`, dùng biến CSS khai báo trên `:root`. Class của tính năng duyệt vendor có prefix `vendor-*` và `notice-toast*`.
+- **Text tĩnh (i18n)** — tự viết, không dùng thư viện:
+  - Từ điển ở `src/i18n/{vi,en}/<namespace>.js` (common, pagination, roles, auth, nav, order, checkout, cart, ground, category, seller, user, vendor), gộp trong `src/i18n/vi.js`, `en.js`. **Hai ngôn ngữ phải cùng tập key.**
+  - Dùng `const { t, locale } = useI18n()` (hoặc `useT()`), tham số dạng `t('cart.title', { count })` với `{count}` trong chuỗi. Thiếu key thì fallback sang `vi`, rồi trả về chính key (dev có `console.warn`).
+  - Ngôn ngữ lưu localStorage `shopda_lang` (mặc định `vi`), nút EN/VI ở `AppNavbar`; `gatewayClient` gửi cùng giá trị qua `Accept-Language`. Đổi ngôn ngữ **không tải lại trang** (tải lại khởi động lại luồng validate/refresh token, có thể làm mất phiên): `App` bọc các trang trong `RemountOnLanguageChange` (key = lang, nằm trong `AuthProvider`) để trang dựng lại và gọi lại API; tab khác đổi theo qua sự kiện `storage`.
+  - Phân vai: lỗi do BE trả về thì hiển thị `err.message` (BE đã dịch); lỗi validation theo ô lấy `err.fields` và hiển thị bằng `<FieldError name errors />` (`components/FieldError.jsx`). FE chỉ dùng `err.error` để rẽ nhánh luồng. Không viết thông báo lỗi tiếng Việt cứng trong component.
+  - Tiền tệ, ngày giờ: `formatMoney(amount, locale)` (`services/orderStatus.js`), `toLocaleString(locale)`.
+- **Danh sách**:
+  - `GroundPage`: cuộn vô hạn (`hooks/useInfiniteScroll.js`, `IntersectionObserver` trên sentinel), skeleton khi tải, nút "Tải thêm" dự phòng/thử lại khi lỗi; đổi bộ lọc thì tải lại từ trang 1.
+  - Bảng/lưới quản trị (danh mục, sản phẩm seller, user, duyệt vendor) và "Đơn hàng của tôi": `components/Pagination.jsx` (`page`, `pageSize`, `total`, `onChange`), phân trang ở server. Xoá phần tử cuối của trang thì tự lùi một trang.
+- **CSS** (file thường, không dùng CSS Modules để giữ nguyên tên class): `src/styles/index.css` import theo thứ tự `tokens.css` (màu, spacing, radius, shadow, thời lượng animation; dark mode qua `:root[data-theme='dark']`), `base.css` (reset, keyframes, `.presence`, `.skeleton`, `prefers-reduced-motion`) rồi các file theo tính năng. Màu luôn dùng biến token, không viết hex mới trong file tính năng.
+  - Dark mode: `ThemeProvider` đặt `data-theme` trên `<html>`, lưu localStorage `shopda_theme` (mặc định theo hệ điều hành), nút 🌙/☀️ ở `AppNavbar`.
+  - Animation 150–250ms, chỉ `transform`/`opacity`. Modal bọc trong `<Presence show={...}>` (`components/Presence.jsx`) để có animation đóng; toast có `.is-closing`.
+  - Ảnh danh sách dùng `loading="lazy"`.
+  - Class của tính năng duyệt vendor có prefix `vendor-*` và `notice-toast*`; phân trang dùng `pager-*` (`pagination-bar` là class cũ).
+- `App.jsx` bọc `ThemeProvider` > `I18nProvider` > `AuthProvider`.

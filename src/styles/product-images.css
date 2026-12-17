@@ -1,0 +1,348 @@
+/* Carousel ảnh sản phẩm (ProductImageCarousel) */
+.pic {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pic-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  outline: none;
+  touch-action: pan-y;
+}
+
+.pic-stage:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--primary);
+  border-radius: inherit;
+}
+
+.pic-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pic-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  animation: pic-fade var(--duration-slow, 400ms) var(--ease-out, ease-out);
+}
+
+@keyframes pic-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pic-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--glass);
+  color: var(--text);
+  font-size: 1.3rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: opacity 0.24s ease, background-color 0.24s ease, color 0.24s ease;
+}
+
+.pic-nav:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-accent);
+}
+
+.pic-prev { left: 8px; }
+.pic-next { right: 8px; }
+
+.pic-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.pic-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  transition: width 0.24s ease, background-color 0.24s ease;
+}
+
+.pic-dot.is-active {
+  width: 16px;
+  background: #fff;
+}
+
+/* Popup chi tiết: khung cố định, ảnh co giãn cân đối để thấy TOÀN BỘ sản phẩm (contain, không cắt);
+   phần trống quanh ảnh được lấp bằng chính ảnh đó phóng to + làm mờ → khung luôn kín như ảnh ngang */
+/* Khung ảnh cố định tỉ lệ 16:9, rộng hết popup → mọi sản phẩm cùng một form, ảnh nào cũng
+   nằm gọn trong khung (ảnh ngang phủ kín, ảnh dọc/vuông hiện đủ trên nền mờ) */
+.pic--stage .pic-stage {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  flex: none;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.pic-backdrop {
+  position: absolute;
+  inset: -24px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(22px) saturate(1.1);
+  opacity: 0.55;
+  pointer-events: none;
+  animation: pic-backdrop-fade var(--duration-slow, 400ms) var(--ease-out, ease-out);
+}
+
+/* Riêng cho nền mờ: dừng ở đúng độ mờ 0.55, không vọt lên 1 rồi giật về */
+@keyframes pic-backdrop-fade {
+  from { opacity: 0; }
+  to { opacity: 0.55; }
+}
+
+.pic--stage .pic-img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  object-fit: contain;
+}
+
+.pic--stage .pic-nav {
+  width: 38px;
+  height: 38px;
+}
+
+.pic--stage .pic-prev { left: 10px; }
+.pic--stage .pic-next { right: 10px; }
+
+.pic-thumbs {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  /* Luôn giữ chỗ cho dải ảnh nhỏ (64px + viền chọn) để form không nhảy */
+  min-height: 72px;
+}
+
+.pic-thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.pic-thumb:hover {
+  border-color: var(--primary-border-strong, var(--primary));
+}
+
+.pic-thumb.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.pic-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Tên sản phẩm trên thẻ: 1 dòng, dài thì "…" (tên đầy đủ hiện khi hover qua title) */
+.product-title,
+.seller-product-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.product-body,
+.seller-product-info {
+  min-width: 0;
+}
+
+/* Quản lý bộ ảnh trong form tạo / sửa sản phẩm */
+.pim {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+}
+
+.pim-item,
+.pim-add {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.pim-item.is-cover {
+  border: 2px solid var(--primary);
+}
+
+.pim-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+
+.pim-cover-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-accent);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.pim-index {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.6);
+  color: #fff;
+  font-size: 0.68rem;
+  text-align: center;
+}
+
+.pim-actions {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.65), transparent);
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+.pim-item:hover .pim-actions,
+.pim-item:focus-within .pim-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .pim-actions {
+    opacity: 1;
+  }
+}
+
+.pim-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pim-btn:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--on-accent);
+}
+
+.pim-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pim-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger, #dc2626);
+}
+
+.pim-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-style: dashed;
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.24s ease, color 0.24s ease;
+}
+
+.pim-add:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.pim-add.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pim-add-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.pim-add input {
+  display: none;
+}

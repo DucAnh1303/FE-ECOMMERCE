@@ -1,0 +1,16 @@
+export const nav = {
+  backHome: 'Back to home',
+  cartCount: '🛒 Cart ({count})',
+  cartLocked: '🔒 Cart',
+  cartNotAllowed: 'Only buyer or administrator accounts can use the cart.',
+  pendingVendors: '{count} seller accounts awaiting approval',
+  account: 'My account',
+  userManage: 'Manage users',
+  vendorApproval: 'Approve sellers',
+  categoryManage: 'Manage categories',
+  productManage: 'Manage products',
+  myOrders: 'My orders',
+  logout: 'Sign out',
+  login: '🔐 Sign in',
+  reviewVendor: 'Review',
+};

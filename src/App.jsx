@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AuthProvider, LoginPage } from './authLogin';
+import { I18nProvider, ThemeProvider, useI18n } from './i18n';
 import {
   GroundPage,
   CartPage,
@@ -8,6 +9,15 @@ import {
 } from './pages';
 
 const CART_STORAGE_KEY = 'shopda_cart_items';
+
+/**
+ * Đổi ngôn ngữ → dựng lại các trang (key theo lang) để chúng gọi lại API với Accept-Language mới.
+ * Đặt BÊN TRONG AuthProvider nên phiên đăng nhập, cùng giỏ hàng ở App, không bị ảnh hưởng.
+ */
+function RemountOnLanguageChange({ children }) {
+  const { lang } = useI18n();
+  return <React.Fragment key={lang}>{children}</React.Fragment>;
+}
 
 // Điều phối route chính của ứng dụng và chia sẻ state giỏ hàng
 export default function App() {
@@ -39,7 +49,9 @@ export default function App() {
 
   // Xóa giỏ hàng khi đăng xuất / hết phiên
   useEffect(() => {
-    const handleAuthCleared = () => {
+    // Chỉ xoá giỏ khi user chủ động đăng xuất; hết phiên thì giữ giỏ để đăng nhập lại mua tiếp
+    const handleAuthCleared = (e) => {
+      if (e.detail?.reason && e.detail.reason !== 'logout') return;
       setCart([]);
       localStorage.removeItem(CART_STORAGE_KEY);
     };
@@ -135,7 +147,10 @@ export default function App() {
   };
 
   return (
-    <AuthProvider onReturnToGround={navigateToGround}>
+    <ThemeProvider>
+    <I18nProvider>
+    <AuthProvider onReturnToGround={navigateToGround} onSessionEnded={navigateToLogin}>
+    <RemountOnLanguageChange>
       {view === 'login' ? (
         <LoginPage
           onBackToGround={navigateToGround}
@@ -173,6 +188,9 @@ export default function App() {
           onNavigateCategoryManage={navigateToCategoryManage}
         />
       )}
+    </RemountOnLanguageChange>
     </AuthProvider>
+    </I18nProvider>
+    </ThemeProvider>
   );
 }

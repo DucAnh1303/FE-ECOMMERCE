@@ -7,7 +7,7 @@ import { gatewayFetch } from '../api/gatewayClient';
 export const orderService = {
   /**
    * Tạo đơn hàng mới (khởi động Saga kiểm tra tồn kho):
-   * POST http://localhost:8080/api/v1/order/create
+   * POST /api/v1/order → 201 + OrderResponse (trạng thái PENDING)
    * @param {{
    *   items: Array<{ productId: number, productName: string, quantity: number, unitPrice: number }>,
    *   shippingAddress: string,
@@ -15,15 +15,15 @@ export const orderService = {
    * }} payload
    */
   async createOrder(payload) {
-    return gatewayFetch('/api/v1/order/create', {
+    return gatewayFetch('/api/v1/order', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   /**
-   * Lấy chi tiết đơn hàng theo ID:
-   * GET http://localhost:8080/api/v1/order/{orderId}
+   * Lấy chi tiết đơn hàng theo ID (chỉ chủ đơn hoặc ADMIN, đơn của người khác → 404):
+   * GET /api/v1/order/{orderId}
    */
   async getOrderById(orderId) {
     return gatewayFetch(`/api/v1/order/${orderId}`, {
@@ -32,18 +32,26 @@ export const orderService = {
   },
 
   /**
-   * Lấy danh sách đơn hàng của user hiện tại:
-   * GET http://localhost:8080/api/v1/order/my-orders
+   * Đơn hàng của user hiện tại, mới nhất trước:
+   * GET /api/v1/order/me?page=&size= → { total, page, pageSize, totalPages, items }
    */
-  async getMyOrders() {
-    return gatewayFetch('/api/v1/order/my-orders', {
+  async getMyOrders({ page = 1, size = 20 } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    const res = await gatewayFetch(`/api/v1/order/me?${params.toString()}`, {
       method: 'GET',
     });
+    return {
+      total: res?.total ?? 0,
+      page: res?.page ?? page,
+      pageSize: res?.pageSize ?? size,
+      totalPages: res?.totalPages ?? 1,
+      items: Array.isArray(res?.items) ? res.items : [],
+    };
   },
 
   /**
    * Thực hiện thanh toán đơn hàng (khi trạng thái đơn = STOCK_RESERVED):
-   * POST http://localhost:8080/api/v1/order/{orderId}/pay
+   * POST /api/v1/order/{orderId}/pay
    */
   async payOrder(orderId, paymentPayload) {
     return gatewayFetch(`/api/v1/order/${orderId}/pay`, {
@@ -54,7 +62,7 @@ export const orderService = {
 
   /**
    * Xác nhận thanh toán (Webhook / IPN hoặc test):
-   * POST http://localhost:8080/api/v1/order/{orderId}/confirm-payment
+   * POST /api/v1/order/{orderId}/confirm-payment
    */
   async confirmPayment(orderId, confirmPayload) {
     return gatewayFetch(`/api/v1/order/${orderId}/confirm-payment`, {
@@ -65,7 +73,7 @@ export const orderService = {
 
   /**
    * Hủy đơn hàng (hoàn trả tồn kho qua Saga):
-   * POST http://localhost:8080/api/v1/order/{orderId}/cancel
+   * POST /api/v1/order/{orderId}/cancel
    */
   async cancelOrder(orderId) {
     return gatewayFetch(`/api/v1/order/${orderId}/cancel`, {

@@ -1,0 +1,134 @@
+/* Reset, chữ, focus, animation dùng chung, skeleton, tôn trọng prefers-reduced-motion */
+:root {
+  font-family: var(--font-sans);
+  color: var(--text);
+  background-color: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
+}
+
+code {
+  font-family: var(--font-mono);
+  background: var(--surface-3);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+img {
+  max-width: 100%;
+}
+
+/* ─── Animation dùng chung ─────────────────────────────────────────────── */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes slideUpIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes scaleOut {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(0.97); }
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes toastOut {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(16px); }
+}
+
+@keyframes skeletonPulse {
+  0% { opacity: 0.55; }
+  50% { opacity: 1; }
+  100% { opacity: 0.55; }
+}
+
+.fade-in {
+  animation: fadeIn var(--duration-base) var(--ease-out) both;
+}
+
+.slide-up-in {
+  animation: slideUpIn var(--duration-slow) var(--ease-out) both;
+}
+
+/* Modal/toast đóng có animation: <Presence> giữ phần tử thêm một nhịp và gắn .is-closing */
+.presence {
+  display: contents;
+}
+
+.presence.is-closing .modal-backdrop,
+.presence.is-closing .sub-modal-backdrop {
+  animation: fadeOut var(--duration-exit) var(--ease-in) both;
+}
+
+.presence.is-closing .modal-panel,
+.presence.is-closing .sub-modal-container {
+  animation: scaleOut var(--duration-exit) var(--ease-in) both;
+}
+
+/* Skeleton chung (thẻ sản phẩm, dòng bảng) */
+.skeleton {
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
+  animation: skeletonPulse 1.2s ease-in-out infinite;
+}
+
+/* Danh sách cuộn vô hạn: phần tử canh cuối trang */
+.infinite-sentinel {
+  height: 1px;
+}
+
+.load-more-row {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-5) 0;
+}
+
+/* ─── Tôn trọng người dùng giảm chuyển động ────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
