@@ -1,0 +1,15 @@
+export const cart = {
+  forbiddenTitle: 'You cannot use the cart',
+  home: '← Home',
+  title: 'Cart ({count} items)',
+  clearConfirm: 'Remove everything from your cart?',
+  clearAll: '🗑️ Clear all',
+  empty: 'Your cart is empty',
+  shopNow: '🛍️ Continue shopping',
+  stock: 'Stock: {stock}',
+  removeItem: 'Remove item',
+  summary: 'Order summary',
+  totalQty: 'Total quantity:',
+  checkout: 'Proceed to checkout →',
+  continue: '← Continue shopping',
+};

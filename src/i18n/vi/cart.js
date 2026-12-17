@@ -1,0 +1,15 @@
+export const cart = {
+  forbiddenTitle: 'Không có quyền sử dụng giỏ hàng',
+  home: '← Trang chủ',
+  title: 'Giỏ hàng ({count} sản phẩm)',
+  clearConfirm: 'Bạn có chắc muốn xoá toàn bộ giỏ hàng?',
+  clearAll: '🗑️ Xoá tất cả',
+  empty: 'Giỏ hàng trống',
+  shopNow: '🛍️ Quay lại mua sắm',
+  stock: 'Kho: {stock}',
+  removeItem: 'Xoá sản phẩm',
+  summary: 'Tóm tắt đơn hàng',
+  totalQty: 'Tổng số lượng:',
+  checkout: 'Tiến hành đặt hàng →',
+  continue: '← Tiếp tục mua sắm',
+};

@@ -1,0 +1,21 @@
+/* Thứ tự import = thứ tự cascade của index.css cũ; đổi thứ tự có thể làm lệch style. */
+@import './tokens.css';
+@import './base.css';
+@import './navbar.css';
+@import './ground.css';
+@import './navbar-user.css';
+@import './auth.css';
+@import './buttons.css';
+@import './modal.css';
+@import './user-manage.css';
+@import './auth-register.css';
+@import './seller-manage.css';
+@import './seller-page.css';
+@import './cart.css';
+@import './images.css';
+@import './category-dropdown.css';
+@import './product-detail.css';
+@import './product-images.css';
+@import './vendor-approval.css';
+@import './toast.css';
+@import './components.css';

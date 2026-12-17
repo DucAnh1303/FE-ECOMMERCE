@@ -1,0 +1,250 @@
+/* Navbar */
+.ground-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  width: 100%;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+
+.navbar-inner {
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.navbar-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  min-height: 48px;
+  flex-wrap: nowrap;
+}
+
+.navbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 10px;
+}
+
+.brand-logo {
+  font-size: 28px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.navbar-brand h1 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.gateway-pill {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.navbar-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 768px) {
+  .ground-navbar {
+    height: auto;
+    padding: 12px 0;
+  }
+
+  .navbar-top-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .navbar-search {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+
+.search-input-container {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 4px 6px 4px 14px;
+  gap: 8px;
+  transition: border-color 0.24s ease;
+}
+
+/* Focus: chỉ đổi màu viền của ô (không thêm vòng sáng bên ngoài, input bên trong không có vòng focus riêng) */
+.search-input-container:focus-within {
+  border-color: var(--primary);
+}
+
+.search-icon {
+  font-size: 1rem;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.navbar-search input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+  padding: 9px 6px;
+  border: none;
+  background: transparent;
+  font-size: 0.95rem;
+  outline: none;
+}
+
+.navbar-search input:focus-visible {
+  box-shadow: none;
+}
+
+.navbar-search input::-webkit-search-cancel-button,
+.navbar-search input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.btn-clear-search {
+  border: none;
+  background: var(--surface-3);
+  color: var(--muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  flex-shrink: 0;
+  transition: background-color 0.24s ease, color 0.24s ease;
+}
+
+.btn-clear-search:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+/* Độ rộng cố định (theo chuỗi dài nhất vi/en: "Searching...") để ô tìm kiếm không co giãn khi đổi ngôn ngữ */
+.btn-search-submit {
+  width: 124px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: none;
+  border-radius: 9px;
+  padding: 9px 18px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  opacity: 1 !important;
+  transition: background-color 0.28s ease, box-shadow 0.28s ease, transform 0.16s ease;
+}
+
+/* Khi chưa nhập text: không cho click, màu tối/chìm xuống */
+.btn-search-submit.is-empty,
+.btn-search-submit:disabled:not(.is-acting) {
+  background: var(--muted);
+  color: var(--border);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Khi đã nhập text: cho phép click, màu tối đậm sẵn sàng */
+.btn-search-submit.has-text {
+  background: var(--primary-strong);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+
+/* Khi có action (hover / click / đang thực hiện tìm kiếm): sáng bừng lên */
+.btn-search-submit.has-text:hover,
+.btn-search-submit.has-text:active,
+.btn-search-submit.is-acting {
+  background: var(--primary-light);
+  color: var(--on-accent);
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.45);
+}
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/*
+ * Nút có nhãn đổi theo ngôn ngữ ("Giỏ hàng (3)" / "Cart (3)", "Đăng nhập" / "Sign in"):
+ * giữ min-width theo bản dài hơn để cụm nút bên phải — và vì thế ô tìm kiếm — không đổi
+ * chiều ngang khi chuyển ngôn ngữ.
+ */
+.navbar-actions > .btn-nav,
+.navbar-actions > .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.navbar-actions > .btn-nav {
+  min-width: 148px;
+}
+
+.navbar-actions > .btn-primary {
+  min-width: 128px;
+}
+
+/*
+ * Màn hình hẹp: ô tìm kiếm đã xuống hàng riêng (rộng 100%) nên không còn bị cụm nút đẩy co giãn.
+ * Bỏ min-width cố định để cụm nút không tràn ngang; cho phép xuống dòng nếu vẫn thiếu chỗ.
+ */
+@media (max-width: 768px) {
+  .navbar-actions {
+    flex-shrink: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .navbar-actions > .btn-nav,
+  .navbar-actions > .btn-primary {
+    min-width: 0;
+    padding: 8px 10px;
+  }
+
+  .btn-search-submit {
+    width: 104px;
+    padding: 9px 12px;
+  }
+}

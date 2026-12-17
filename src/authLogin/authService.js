@@ -5,6 +5,7 @@ import {
   gatewayFetch,
   getAccessToken,
   getRefreshToken,
+  refreshSession,
   saveTokens,
 } from '../api/gatewayClient';
 
@@ -33,7 +34,7 @@ export const authService = {
     });
 
     if (!authResponse?.accessToken) {
-      throw new Error('Không nhận được accessToken từ be_service_auth');
+      throw new Error('Missing accessToken in auth response');
     }
 
     saveTokens(authResponse);
@@ -90,20 +91,16 @@ export const authService = {
    * Làm mới token qua POST /api/v1/auth/refresh
    */
   async refresh() {
-    const refreshToken = getRefreshToken();
-    if (!refreshToken) {
-      throw new Error('Không có refreshToken');
+    // Dùng chung refreshSession() để không bao giờ gửi cùng một refresh token hai lần
+    const accessToken = await refreshSession();
+    if (!accessToken) {
+      throw new Error('Session refresh failed');
     }
-    const authResponse = await gatewayFetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      body: JSON.stringify({ refreshToken }),
-    });
-    saveTokens(authResponse);
-    return authResponse;
+    return { accessToken };
   },
 
   /**
-   * Đăng xuất: thu hồi cả accessToken (Redis Blacklist) và refreshToken (DB)
+   * Đăng xuất: BE đưa accessToken vào blacklist Redis tới khi hết hạn và xoá refreshToken khỏi Redis
    * POST http://localhost:8080/api/v1/auth/logout
    */
   async logout() {
@@ -126,7 +123,7 @@ export const authService = {
     } catch {
       // Bỏ qua lỗi mạng khi logout, luôn xoá token ở client
     } finally {
-      clearTokens();
+      clearTokens('logout');
     }
   },
 

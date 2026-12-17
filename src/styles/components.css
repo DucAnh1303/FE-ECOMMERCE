@@ -1,0 +1,170 @@
+/* Component dùng chung: phân trang, lỗi theo ô nhập, nút đổi ngôn ngữ/giao diện */
+/* Lưới 3 cột: (trống) | nút trang (luôn ở giữa) | số dòng/trang — nhãn vi/en dài ngắn khác nhau không làm xô cụm nút */
+.pager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+
+.pager-controls {
+  grid-column: 2;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .pager {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .pager-controls {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+}
+
+.pager-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.pager-btn:hover:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.pager-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pager-btn.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-accent);
+}
+
+.pager-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pager-gap {
+  padding: 0 var(--space-1);
+  color: var(--muted);
+}
+
+.pager-size {
+  justify-self: end;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pager-size select {
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.field-error {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--danger);
+  font-size: 0.8rem;
+  animation: slideUpIn var(--duration-base) var(--ease-out) both;
+}
+
+input.has-error,
+select.has-error,
+textarea.has-error {
+  border-color: var(--danger) !important;
+}
+
+.pref-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pref-btn {
+  height: 34px;
+  min-width: 38px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.pref-btn:hover {
+  background: var(--surface-3);
+}
+
+.pref-btn:active {
+  transform: scale(0.95);
+}
+
+/* Thẻ sản phẩm skeleton khi tải trang đầu / tải thêm */
+.product-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.product-skeleton-card .skeleton-img {
+  aspect-ratio: 4 / 3;
+}
+
+.product-skeleton-card .skeleton-line {
+  height: 12px;
+}
+
+.product-skeleton-card .skeleton-line.short {
+  width: 55%;
+}
+
+.order-skeleton {
+  height: 96px;
+}
+
+.orders-list.is-refreshing {
+  opacity: 0.6;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+.load-more-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: center;
+}

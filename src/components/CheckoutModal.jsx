@@ -1,13 +1,35 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../authLogin';
 import { orderService } from '../services/orderService';
+import { productService } from '../services/productService';
+import { noticeSocket } from '../services/noticeSocket';
+import {
+  HOLDING_STATUSES,
+  REORDERABLE_STATUSES,
+  describeFailReason,
+  isFinalStatus,
+  formatMoney,
+  orderStatusLabel,
+} from '../services/orderStatus';
+import { OrderCountdown } from './OrderCountdown';
+import { FieldError, fieldErrorProps } from './FieldError';
+import { useI18n } from '../i18n';
+
+// Polling dự phòng khi WebSocket chưa đẩy kịp: 3s trong 30s đầu, sau đó 10s; dừng ở trạng thái cuối
+const FAST_POLL_MS = 3000;
+const SLOW_POLL_MS = 10000;
+const FAST_POLL_WINDOW_MS = 30000;
 
 /**
- * Modal xử lý tiến trình Mua hàng / Đặt hàng qua Gateway :8080 (/api/v1/order/*)
+ * Modal đặt hàng & thanh toán theo saga của be_service_order:
+ * PENDING → (giữ hàng) STOCK_RESERVED → thanh toán → COMPLETED; giữ hàng có hạn (reservedUntil),
+ * hết hạn/thất bại/huỷ thì cho "Đặt lại" với cùng giỏ. Trạng thái cập nhật qua WebSocket + polling dự phòng.
  * Chỉ được phép mở khi isAuthenticated === true.
  */
 export function CheckoutModal({ items, onClose, onOrderSuccess }) {
   const { user, isAuthenticated } = useAuth();
+  const { t, locale } = useI18n();
+  const [fieldErrors, setFieldErrors] = useState({});
   const [orderItems, setOrderItems] = useState(() =>
     (items || []).map((item) => ({
       productId: item.productId || item.id,
@@ -26,25 +48,56 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
   const [createdOrder, setCreatedOrder] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [holdExpired, setHoldExpired] = useState(false);
+  const orderIdRef = useRef(null);
 
-  // Tự động kiểm tra trạng thái Saga khi đơn hàng vừa tạo (PENDING -> STOCK_RESERVED)
-  useEffect(() => {
-    if (!createdOrder?.orderId) return;
-    if (createdOrder.status !== 'PENDING' && createdOrder.status !== 'ROLLBACK_STOCK') {
-      return;
+  const orderId = createdOrder?.orderId;
+  const status = createdOrder?.status;
+
+  const refreshOrder = useCallback(async () => {
+    const id = orderIdRef.current;
+    if (!id) return;
+    try {
+      const updated = await orderService.getOrderById(id);
+      if (orderIdRef.current === id) setCreatedOrder(updated);
+    } catch {
+      // Bỏ qua lỗi tạm thời, lần sau thử lại
     }
+  }, []);
 
-    const timer = setInterval(async () => {
-      try {
-        const updated = await orderService.getOrderById(createdOrder.orderId);
-        setCreatedOrder(updated);
-      } catch {
-        // Bỏ qua lỗi tạm thời khi polling
-      }
-    }, 1500);
+  useEffect(() => {
+    orderIdRef.current = orderId ?? null;
+    setHoldExpired(false);
+  }, [orderId]);
 
-    return () => clearInterval(timer);
-  }, [createdOrder?.orderId, createdOrder?.status]);
+  // Realtime: notice đẩy sự kiện saga (giữ hàng, hết hạn, thanh toán) → tải lại đơn ngay
+  useEffect(() => {
+    if (!orderId) return undefined;
+    const onEvent = (msg) => {
+      if (String(msg?.data?.orderId) === String(orderId)) refreshOrder();
+    };
+    const offOrder = noticeSocket.subscribe('/user/queue/order', onEvent);
+    const offPayment = noticeSocket.subscribe('/user/queue/payment', onEvent);
+    return () => {
+      offOrder();
+      offPayment();
+    };
+  }, [orderId, refreshOrder]);
+
+  // Polling dự phòng cho tới khi đơn ở trạng thái cuối
+  useEffect(() => {
+    if (!orderId || !status || isFinalStatus(status)) return undefined;
+    const startedAt = Date.now();
+    let timer;
+    const tick = async () => {
+      await refreshOrder();
+      const delay = Date.now() - startedAt < FAST_POLL_WINDOW_MS ? FAST_POLL_MS : SLOW_POLL_MS;
+      timer = setTimeout(tick, delay);
+    };
+    timer = setTimeout(tick, FAST_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [orderId, status, refreshOrder]);
 
   if (!isAuthenticated) {
     return null;
@@ -55,10 +108,47 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
     0
   );
 
-  const formatVnd = (price) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(
-      price || 0
-    );
+  const formatVnd = (price) => formatMoney(price, locale);
+
+  /** Lỗi từ BE: đơn hết hạn → tải lại để hiện trạng thái EXPIRED và nút Đặt lại. */
+  const handleApiError = async (err, fallback) => {
+    if (err?.error === 'ORDER_EXPIRED') {
+      setHoldExpired(true);
+      await refreshOrder();
+    }
+    setError(err?.message || t(fallback));
+  };
+
+  /** Đặt lại: quay về form với cùng giỏ; nếu giá đổi thì cập nhật giá mới từ product. */
+  const handleReorder = async () => {
+    const reason = createdOrder?.failReason;
+    setError('');
+    setInfo('');
+    setCreatedOrder(null);
+    if (reason !== 'PRICE_CHANGED' && reason !== 'OUT_OF_STOCK') return;
+    try {
+      const res = await productService.checkStock(
+        orderItems.map((i) => ({ productId: i.productId, quantity: Number(i.quantity) }))
+      );
+      const byId = new Map((res?.items || []).map((it) => [it.productId, it]));
+      setOrderItems((prev) =>
+        prev.map((item) => {
+          const latest = byId.get(item.productId);
+          if (!latest) return item;
+          const maxStock = latest.currentStock ?? item.maxStock;
+          return {
+            ...item,
+            unitPrice: latest.currentPrice ?? item.unitPrice,
+            maxStock,
+            quantity: Math.max(1, Math.min(item.quantity, maxStock || 1)),
+          };
+        })
+      );
+      setInfo(t('checkout.pricesRefreshed'));
+    } catch {
+      setInfo(t('checkout.pricesRefreshFailed'));
+    }
+  };
 
   const updateItemQty = (productId, delta) => {
     setOrderItems((prev) =>
@@ -70,15 +160,12 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
     );
   };
 
-  // Bước 1: Tạo đơn hàng (POST /api/v1/order/create)
+  // Bước 1: Tạo đơn hàng → PENDING, saga giữ hàng chạy nền
   const handleCreateOrder = async (e) => {
     e.preventDefault();
     setError('');
-
-    if (!shippingAddress.trim()) {
-      setError('Vui lòng nhập địa chỉ giao hàng (shippingAddress)');
-      return;
-    }
+    setInfo('');
+    setFieldErrors({});
 
     setLoading(true);
     try {
@@ -95,7 +182,8 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
       const orderRes = await orderService.createOrder(payload);
       setCreatedOrder(orderRes);
     } catch (err) {
-      setError(err?.message || 'Không thể tạo đơn hàng qua Gateway :8080');
+      setFieldErrors(err?.fields || {});
+      setError(err?.message || t('checkout.createFailed'));
     } finally {
       setLoading(false);
     }
@@ -111,14 +199,15 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
         paymentMethod,
         bankCode,
         mockAutoConfirm,
-        note: note || 'Thanh toán từ ShopDA FE',
+        note: note || 'ShopDA web',
       });
       setCreatedOrder(paidOrder);
-      if (onOrderSuccess) {
+      if (onOrderSuccess && paidOrder?.status === 'COMPLETED') {
+        // Chỉ xoá giỏ khi mua xong; huỷ/thất bại thì giữ giỏ để đặt lại
         onOrderSuccess(paidOrder);
       }
     } catch (err) {
-      setError(err?.message || 'Thanh toán đơn hàng thất bại');
+      await handleApiError(err, 'checkout.payFailed');
     } finally {
       setLoading(false);
     }
@@ -135,14 +224,14 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
         paidAmount: createdOrder.totalAmount,
         paymentMethod: createdOrder.paymentMethod || paymentMethod,
         success,
-        failReason: success ? null : 'Khách hàng hủy giao dịch tại cổng thanh toán',
       });
       setCreatedOrder(confirmed);
-      if (onOrderSuccess) {
+      if (onOrderSuccess && confirmed?.status === 'COMPLETED') {
+        // Chỉ xoá giỏ khi mua xong; huỷ/thất bại thì giữ giỏ để đặt lại
         onOrderSuccess(confirmed);
       }
     } catch (err) {
-      setError(err?.message || 'Xác nhận thanh toán thất bại');
+      await handleApiError(err, 'checkout.confirmFailed');
     } finally {
       setLoading(false);
     }
@@ -156,11 +245,12 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
     try {
       const cancelled = await orderService.cancelOrder(createdOrder.orderId);
       setCreatedOrder(cancelled);
-      if (onOrderSuccess) {
+      if (onOrderSuccess && cancelled?.status === 'COMPLETED') {
+        // Chỉ xoá giỏ khi mua xong; huỷ/thất bại thì giữ giỏ để đặt lại
         onOrderSuccess(cancelled);
       }
     } catch (err) {
-      setError(err?.message || 'Không thể hủy đơn hàng');
+      setError(err?.message || t('checkout.cancelFailed'));
     } finally {
       setLoading(false);
     }
@@ -171,10 +261,10 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <span className="badge-success">✓ Đã xác thực: {user?.userName}</span>
-            <h3>Tiến trình Đặt hàng & Thanh toán (Gateway :8080)</h3>
+            <span className="badge-success">{t('checkout.signedInAs', { user: user?.userName })}</span>
+            <h3>{t('checkout.title')}</h3>
           </div>
-          <button type="button" className="btn-close" onClick={onClose}>
+          <button type="button" className="btn-close" onClick={onClose} aria-label={t('common.close')}>
             ✕
           </button>
         </div>
@@ -185,17 +275,19 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
           </div>
         )}
 
+        {info && <div className="checkout-info-box">ℹ️ {info}</div>}
+
         {!createdOrder ? (
           <form onSubmit={handleCreateOrder} className="checkout-form">
             <div className="checkout-section">
-              <h4>1. Danh sách sản phẩm chọn mua</h4>
+              <h4>{t('checkout.itemsTitle')}</h4>
               <div className="checkout-item-list">
                 {orderItems.map((item) => (
                   <div key={item.productId} className="checkout-item-row">
                     <div className="checkout-item-info">
                       <strong>{item.productName}</strong>
                       <span className="text-muted">
-                        Đơn giá: {formatVnd(item.unitPrice)}
+                        {t('checkout.unitPrice', { price: formatVnd(item.unitPrice) })}
                       </span>
                     </div>
                     <div className="checkout-item-qty">
@@ -222,33 +314,39 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
                 ))}
               </div>
               <div className="checkout-total-bar">
-                <span>Tổng thanh toán:</span>
+                <span>{t('checkout.total')}</span>
                 <strong>{formatVnd(totalAmount)}</strong>
               </div>
             </div>
 
             <div className="checkout-section">
-              <h4>2. Thông tin giao hàng</h4>
+              <h4>{t('checkout.shippingTitle')}</h4>
               <div className="form-group">
-                <label>Địa chỉ nhận hàng (shippingAddress) *</label>
+                <label htmlFor="shippingAddress">{t('checkout.address')}</label>
                 <input
+                  id="shippingAddress"
                   type="text"
-                  placeholder="Nhập số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+                  placeholder={t('checkout.addressPlaceholder')}
                   value={shippingAddress}
                   onChange={(e) => setShippingAddress(e.target.value)}
                   required
                   disabled={loading}
+                  {...fieldErrorProps('shippingAddress', fieldErrors)}
                 />
+                <FieldError name="shippingAddress" errors={fieldErrors} />
               </div>
               <div className="form-group">
-                <label>Ghi chú đơn hàng (note)</label>
+                <label htmlFor="orderNote">{t('checkout.note')}</label>
                 <input
+                  id="orderNote"
                   type="text"
-                  placeholder="Ghi chú giao giờ hành chính, gọi trước khi giao..."
+                  placeholder={t('checkout.notePlaceholder')}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   disabled={loading}
+                  {...fieldErrorProps('note', fieldErrors)}
                 />
+                <FieldError name="note" errors={fieldErrors} />
               </div>
             </div>
 
@@ -259,12 +357,10 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
                 onClick={onClose}
                 disabled={loading}
               >
-                Đóng
+                {t('common.close')}
               </button>
               <button type="submit" className="btn-primary" disabled={loading}>
-                {loading
-                  ? 'Đang tạo đơn hàng...'
-                  : 'Xác nhận Đặt hàng (POST /api/v1/order/create) →'}
+                {loading ? t('checkout.creating') : t('checkout.placeOrder')}
               </button>
             </div>
           </form>
@@ -273,28 +369,43 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
             <div className="order-status-card">
               <div className="order-status-header">
                 <div>
-                  <span className="text-muted">Mã đơn hàng:</span>{' '}
+                  <span className="text-muted">{t('checkout.orderId')}</span>{' '}
                   <strong>#{createdOrder.orderId}</strong>
                 </div>
                 <span className={`status-pill status-${createdOrder.status}`}>
-                  {createdOrder.status}
+                  {orderStatusLabel(t, createdOrder.status)}
                 </span>
               </div>
-              <p className="order-status-msg">{createdOrder.statusMessage}</p>
+              <p className="order-status-msg">{t(`order.statusHint.${createdOrder.status}`)}</p>
+              {HOLDING_STATUSES.has(createdOrder.status) && (
+                <OrderCountdown
+                  until={createdOrder.reservedUntil}
+                  onExpire={() => {
+                    setHoldExpired(true);
+                    refreshOrder();
+                  }}
+                />
+              )}
               {createdOrder.failReason && (
-                <p className="text-danger">Lý do: {createdOrder.failReason}</p>
+                <p className="text-danger">
+                  {describeFailReason(t, createdOrder.failReason, createdOrder.failParams, locale)}
+                </p>
+              )}
+              {createdOrder.refundRequired && (
+                <p className="text-danger">
+                  {t('checkout.refundRequired')}
+                </p>
               )}
               <div className="order-meta-grid">
                 <div>
-                  <span>Người đặt:</span> <strong>{createdOrder.userName}</strong> (ID:{' '}
-                  {createdOrder.userId})
+                  <span>{t('checkout.buyer')}</span> <strong>{createdOrder.userName}</strong>
                 </div>
                 <div>
-                  <span>Tổng tiền:</span>{' '}
+                  <span>{t('checkout.totalAmount')}</span>{' '}
                   <strong>{formatVnd(createdOrder.totalAmount)}</strong>
                 </div>
                 <div>
-                  <span>Địa chỉ:</span> <strong>{createdOrder.shippingAddress}</strong>
+                  <span>{t('checkout.addressShort')}</span> <strong>{createdOrder.shippingAddress}</strong>
                 </div>
               </div>
             </div>
@@ -302,44 +413,45 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
             {createdOrder.status === 'PENDING' && (
               <div className="saga-waiting-box">
                 <div className="spinner" />
-                <span>
-                  Đang kiểm tra và giữ tồn kho từ <code>be_service_product</code> qua
-                  Kafka Saga...
-                </span>
+                <span>{t('checkout.reserving')}</span>
                 <button
                   type="button"
                   className="btn-secondary btn-sm"
-                  onClick={async () => {
-                    const refreshed = await orderService.getOrderById(
-                      createdOrder.orderId
-                    );
-                    setCreatedOrder(refreshed);
-                  }}
+                  onClick={refreshOrder}
+                  disabled={loading}
                 >
-                  Làm mới trạng thái
+                  {t('checkout.refresh')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger btn-sm"
+                  onClick={handleCancelOrder}
+                  disabled={loading}
+                >
+                  {t('checkout.cancelOrder')}
                 </button>
               </div>
             )}
 
             {createdOrder.status === 'STOCK_RESERVED' && (
               <div className="payment-step-box">
-                <h4>Bước tiếp theo: Thanh toán đơn hàng</h4>
+                <h4>{t('checkout.payTitle')}</h4>
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Phương thức thanh toán</label>
+                    <label>{t('checkout.paymentMethod')}</label>
                     <select
                       value={paymentMethod}
                       onChange={(e) => setPaymentMethod(e.target.value)}
                     >
                       <option value="VNPAY">VNPAY</option>
-                      <option value="MOMO">Ví MoMo</option>
-                      <option value="BANK_TRANSFER">Chuyển khoản Ngân hàng</option>
-                      <option value="COD">Thanh toán khi nhận hàng (COD)</option>
-                      <option value="CREDIT_CARD">Thẻ tín dụng</option>
+                      <option value="MOMO">{t('checkout.method.MOMO')}</option>
+                      <option value="BANK_TRANSFER">{t('checkout.method.BANK_TRANSFER')}</option>
+                      <option value="COD">{t('checkout.method.COD')}</option>
+                      <option value="CREDIT_CARD">{t('checkout.method.CREDIT_CARD')}</option>
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Mã ngân hàng</label>
+                    <label>{t('checkout.bankCode')}</label>
                     <input
                       type="text"
                       value={bankCode}
@@ -355,7 +467,7 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
                     onChange={(e) => setMockAutoConfirm(e.target.checked)}
                   />
                   <span>
-                    Tự động xác nhận thanh toán hoàn tất ngay (mockAutoConfirm = true)
+                    {t('checkout.mockAutoConfirm')}
                   </span>
                 </label>
 
@@ -366,17 +478,17 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
                     onClick={handleCancelOrder}
                     disabled={loading}
                   >
-                    Hủy đơn & Hoàn kho
+                    {t('checkout.cancelOrder')}
                   </button>
                   <button
                     type="button"
                     className="btn-primary"
                     onClick={handlePayOrder}
-                    disabled={loading}
+                    disabled={loading || holdExpired}
                   >
                     {loading
-                      ? 'Đang xử lý thanh toán...'
-                      : `Thanh toán ngay ${formatVnd(createdOrder.totalAmount)}`}
+                      ? t('checkout.paying')
+                      : t('checkout.payNow', { amount: formatVnd(createdOrder.totalAmount) })}
                   </button>
                 </div>
               </div>
@@ -384,15 +496,15 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
 
             {createdOrder.status === 'PAYMENT_PENDING' && (
               <div className="payment-step-box">
-                <h4>Xác nhận giao dịch từ cổng thanh toán</h4>
+                <h4>{t('checkout.gatewayTitle')}</h4>
                 {createdOrder.mockPaymentInfo && (
                   <div className="mock-payment-info">
                     <div>
-                      <strong>URL thanh toán:</strong>{' '}
+                      <strong>{t('checkout.paymentUrl')}</strong>{' '}
                       <code>{createdOrder.mockPaymentInfo.paymentUrl}</code>
                     </div>
                     <div>
-                      <strong>Hướng dẫn:</strong>{' '}
+                      <strong>{t('checkout.instruction')}</strong>{' '}
                       {createdOrder.mockPaymentInfo.testInstruction}
                     </div>
                   </div>
@@ -404,15 +516,15 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
                     onClick={() => handleConfirmPayment(false)}
                     disabled={loading}
                   >
-                    Giả lập Thanh toán Thất bại
+                    {t('checkout.mockFail')}
                   </button>
                   <button
                     type="button"
                     className="btn-primary"
                     onClick={() => handleConfirmPayment(true)}
-                    disabled={loading}
+                    disabled={loading || holdExpired}
                   >
-                    Xác nhận Thanh toán Thành công
+                    {t('checkout.mockSuccess')}
                   </button>
                 </div>
               </div>
@@ -420,13 +532,29 @@ export function CheckoutModal({ items, onClose, onOrderSuccess }) {
 
             {createdOrder.status === 'COMPLETED' && (
               <div className="order-complete-banner">
-                <h4>🎉 Mua hàng thành công!</h4>
+                <h4>{t('checkout.successTitle')}</h4>
                 <p>
-                  Mã giao dịch: <code>{createdOrder.transactionId}</code> • Đã thanh toán:{' '}
+                  {t('checkout.transactionId')} <code>{createdOrder.transactionId}</code> • {t('checkout.paid')}{' '}
                   <strong>{formatVnd(createdOrder.paidAmount)}</strong>
                 </p>
                 <button type="button" className="btn-primary" onClick={onClose}>
-                  Hoàn tất & Quay lại Ground
+                  {t('checkout.done')}
+                </button>
+              </div>
+            )}
+
+            {(REORDERABLE_STATUSES.has(createdOrder.status) || holdExpired) && (
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={onClose}>
+                  {t('common.close')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleReorder}
+                  disabled={loading}
+                >
+                  {t('checkout.reorder')}
                 </button>
               </div>
             )}

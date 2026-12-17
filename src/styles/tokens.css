@@ -1,0 +1,153 @@
+/* ==========================================================================
+   Design tokens: màu, chữ, khoảng cách, bo góc, đổ bóng, chuyển động.
+   Component chỉ dùng var(--*), không viết mã màu trực tiếp.
+   Dark mode: <html data-theme="dark"> (ThemeProvider đặt theo lựa chọn hoặc theo hệ điều hành).
+   ========================================================================== */
+:root {
+  color-scheme: light;
+
+  /* Nền & bề mặt */
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #f1f5f9;
+  --surface-inverse: #0f172a;
+  --glass: rgba(255, 255, 255, 0.92);
+  --overlay: rgba(15, 23, 42, 0.55);
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Chữ */
+  --text: #0f172a;
+  --text-2: #1e293b;
+  --text-3: #334155;
+  --text-4: #475569;
+  --muted: #64748b;
+  --on-accent: #ffffff;
+
+  /* Màu thương hiệu */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-strong: #1e40af;
+  --primary-light: #3b82f6;
+  --primary-soft: #eff6ff;
+  --primary-soft-2: #dbeafe;
+  --primary-border: #bfdbfe;
+  --primary-border-strong: #93c5fd;
+  --info: #0369a1;
+  --info-soft: #e0f2fe;
+
+  /* Trạng thái */
+  --danger: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-text: #991b1b;
+  --danger-soft: #fef2f2;
+  --danger-soft-2: #fee2e2;
+  --danger-border: #fecaca;
+  --danger-border-strong: #fca5a5;
+  --success: #16a34a;
+  --success-strong: #15803d;
+  --success-text: #166534;
+  --success-soft: #f0fdf4;
+  --success-soft-2: #dcfce7;
+  --success-border: #bbf7d0;
+  --success-border-strong: #86efac;
+  --warning: #d97706;
+  --warning-strong: #b45309;
+  --warning-text: #92400e;
+  --warning-light: #f59e0b;
+  --warning-soft: #fffbeb;
+  --warning-soft-2: #fef3c7;
+  --warning-border: #fde68a;
+  --warning-border-strong: #fcd34d;
+
+  /* Chữ & khoảng cách */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Bo góc & đổ bóng */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.1);
+  --shadow-lg: 0 24px 48px rgba(15, 23, 42, 0.18);
+  --focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.35);
+
+  /* Chuyển động: chỉ animate transform/opacity, 150–250ms */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* Thời lượng hiệu ứng (đã làm chậm ~1.6 lần cho cảm giác mượt, không giật) */
+  --duration-fast: 240ms;
+  --duration-base: 320ms;
+  --duration-slow: 400ms;
+  /* Đóng popup/toast — PHẢI khớp EXIT_MS (components/Presence.jsx) và TOAST_EXIT_MS (AppNavbar) */
+  --duration-exit: 260ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-2: #0f172a;
+  --surface-3: #1e293b;
+  --surface-inverse: #f8fafc;
+  --glass: rgba(17, 24, 39, 0.88);
+  --overlay: rgba(2, 6, 23, 0.7);
+  --border: #1f2a3d;
+  --border-strong: #334155;
+
+  --text: #e2e8f0;
+  --text-2: #e2e8f0;
+  --text-3: #cbd5e1;
+  --text-4: #a5b4c8;
+  --muted: #94a3b8;
+  --on-accent: #ffffff;
+
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
+  --primary-strong: #93c5fd;
+  --primary-light: #60a5fa;
+  --primary-soft: rgba(59, 130, 246, 0.12);
+  --primary-soft-2: rgba(59, 130, 246, 0.2);
+  --primary-border: rgba(96, 165, 250, 0.35);
+  --primary-border-strong: rgba(96, 165, 250, 0.55);
+  --info: #7dd3fc;
+  --info-soft: rgba(14, 165, 233, 0.15);
+
+  --danger: #f87171;
+  --danger-strong: #fca5a5;
+  --danger-text: #fecaca;
+  --danger-soft: rgba(248, 113, 113, 0.1);
+  --danger-soft-2: rgba(248, 113, 113, 0.18);
+  --danger-border: rgba(248, 113, 113, 0.35);
+  --danger-border-strong: rgba(248, 113, 113, 0.55);
+  --success: #4ade80;
+  --success-strong: #86efac;
+  --success-text: #bbf7d0;
+  --success-soft: rgba(74, 222, 128, 0.1);
+  --success-soft-2: rgba(74, 222, 128, 0.18);
+  --success-border: rgba(74, 222, 128, 0.35);
+  --success-border-strong: rgba(74, 222, 128, 0.55);
+  --warning: #fbbf24;
+  --warning-strong: #fcd34d;
+  --warning-text: #fde68a;
+  --warning-light: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.1);
+  --warning-soft-2: rgba(251, 191, 36, 0.18);
+  --warning-border: rgba(251, 191, 36, 0.35);
+  --warning-border-strong: rgba(251, 191, 36, 0.55);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 48px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.45);
+}

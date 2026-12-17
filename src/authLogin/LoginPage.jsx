@@ -1,17 +1,52 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext';
 import { userService } from '../services/userService';
+import { FieldError, fieldErrorProps } from '../components/FieldError';
+import { useT } from '../i18n';
+
+function PasswordInput({ id, value, onChange, placeholder, autoComplete, disabled, errors, name }) {
+  const t = useT();
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-input-wrap">
+      <input
+        id={id}
+        type={visible ? 'text' : 'password'}
+        placeholder={placeholder}
+        value={value}
+        onChange={onChange}
+        autoComplete={autoComplete}
+        disabled={disabled}
+        {...fieldErrorProps(name, errors)}
+      />
+      <button
+        type="button"
+        className="btn-toggle-pw"
+        onClick={() => setVisible((prev) => !prev)}
+        aria-label={visible ? t('common.hidePassword') : t('common.showPassword')}
+        title={visible ? t('common.hidePassword') : t('common.showPassword')}
+        tabIndex={-1}
+      >
+        <img
+          src={visible ? '/icons/eye-on.png' : '/icons/eye-off.png'}
+          alt={visible ? t('common.shown') : t('common.hidden')}
+          className="pw-eye-icon"
+        />
+      </button>
+    </div>
+  );
+}
 
 // Màn hình Đăng nhập và Đăng ký tài khoản (chọn mục đích USER hoặc SELLER_VENDOR)
 export function LoginPage({ onBackToGround, onLoginSuccess }) {
-  const { login, pendingPurchase, setAuthNotice } = useAuth();
+  const t = useT();
+  const { login, pendingPurchase, authNotice, setAuthNotice } = useAuth();
 
   const [mode, setMode] = useState('login');
 
   // Form đăng nhập
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
 
   // Form đăng ký
   const [regUserName, setRegUserName] = useState('');
@@ -22,32 +57,40 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regRole, setRegRole] = useState('USER');
   const [regApproverUserName, setRegApproverUserName] = useState('');
-  const [showRegPassword, setShowRegPassword] = useState(false);
-  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  // Lỗi validation theo từng ô (ApiError.fields, BE đã dịch)
+  const [fieldErrors, setFieldErrors] = useState({});
   // Trạng thái duyệt tài khoản vendor trả về khi login bị chặn:
-  // { kind: 'PENDING' | 'REJECTED', message, rejectReason, supportContact, userName }
+  // { kind: 'PENDING' | 'REJECTED', message, rejectReason, supportContact, userName, justRegistered }
   const [approvalNotice, setApprovalNotice] = useState(null);
+
+  const resetMessages = () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setFieldErrors({});
+    setApprovalNotice(null);
+  };
+
+  const switchMode = (next) => {
+    setMode(next);
+    resetMessages();
+  };
+
+  const showApiError = (err, fallbackKey) => {
+    if (err?.fields) {
+      setFieldErrors(err.fields);
+    }
+    // Lỗi validation: thông báo chung + lỗi cạnh từng ô; lỗi khác: message của BE
+    setErrorMsg(err?.message || t(fallbackKey));
+  };
 
   // Xử lý đăng nhập
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-    setSuccessMsg('');
-    setApprovalNotice(null);
-
-    if (!userName.trim()) {
-      setErrorMsg('Vui lòng nhập tên đăng nhập (userName)');
-      return;
-    }
-    if (!password) {
-      setErrorMsg('Vui lòng nhập mật khẩu (password)');
-      return;
-    }
-
+    resetMessages();
     setSubmitting(true);
     try {
       const result = await login({ userName, password });
@@ -55,52 +98,31 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
         onLoginSuccess(result);
       }
     } catch (err) {
-      const code = err?.data?.error;
+      const code = err?.error;
       if (code === 'ACCOUNT_PENDING_APPROVAL' || code === 'ACCOUNT_REJECTED') {
         // Tài khoản vendor chưa được ADMIN duyệt / đã bị từ chối → hiển thị trạng thái riêng
+        const info = err.data?.data || {};
         setApprovalNotice({
           kind: code === 'ACCOUNT_PENDING_APPROVAL' ? 'PENDING' : 'REJECTED',
           message: err.message,
-          rejectReason: err.data?.data?.rejectReason || '',
-          supportContact: err.data?.data?.supportContact || '',
-          userName: err.data?.data?.userName || userName.trim(),
+          rejectReason: info.rejectReason || '',
+          supportContact: info.supportContact || '',
+          userName: info.userName || userName.trim(),
         });
         return;
       }
-      setErrorMsg(
-        err?.message ||
-          'Đăng nhập thất bại. Vui lòng kiểm tra tài khoản/mật khẩu hoặc kết nối Gateway :8080.'
-      );
+      showApiError(err, 'auth.loginFailed');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Xử lý đăng ký tài khoản mới
+  // Xử lý đăng ký tài khoản mới (định dạng từng ô do BE kiểm tra và trả về theo field)
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-    setSuccessMsg('');
-    setApprovalNotice(null);
-
-    if (!regUserName.trim()) {
-      setErrorMsg('Vui lòng nhập tên đăng nhập');
-      return;
-    }
-    if (!regEmail.trim()) {
-      setErrorMsg('Vui lòng nhập địa chỉ email');
-      return;
-    }
-    if (!regPhone.trim()) {
-      setErrorMsg('Vui lòng nhập số điện thoại');
-      return;
-    }
-    if (!regPassword) {
-      setErrorMsg('Vui lòng nhập mật khẩu');
-      return;
-    }
+    resetMessages();
     if (regPassword !== regConfirmPassword) {
-      setErrorMsg('Mật khẩu xác nhận không khớp');
+      setFieldErrors({ confirmPassword: t('auth.passwordMismatch') });
       return;
     }
 
@@ -124,70 +146,74 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
       setMode('login');
       if (created?.status === 'PENDING_APPROVAL') {
         // Vendor tự đăng ký → chờ ADMIN xác nhận, chưa đăng nhập được
-        setSuccessMsg('');
         setApprovalNotice({
           kind: 'PENDING',
           justRegistered: true,
-          message:
-            'Đăng ký tài khoản Người bán hàng (SELLER_VENDOR) thành công! Yêu cầu đã được gửi tới quản trị viên. ' +
-            'Bạn có thể đăng nhập sau khi tài khoản được xác nhận.',
+          message: t('auth.vendorRegistered'),
           userName: regUserName.trim(),
         });
       } else {
-        setSuccessMsg(
-          `Đăng ký tài khoản thành công với vai trò ${
-            regRole === 'SELLER_VENDOR' ? 'Người bán hàng (SELLER_VENDOR)' : 'Người mua hàng (USER)'
-          }! Vui lòng đăng nhập.`
-        );
+        setSuccessMsg(t('auth.registerSuccess', { role: t(`roles.${regRole}`) }));
       }
     } catch (err) {
-      setErrorMsg(
-        err?.message || 'Đăng ký tài khoản thất bại. Vui lòng thử lại.'
-      );
+      showApiError(err, 'auth.registerFailed');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const roleCard = (role, icon) => (
+    <label className={`role-option-card ${regRole === role ? 'selected' : ''}`}>
+      <input
+        type="radio"
+        name="accountRole"
+        value={role}
+        checked={regRole === role}
+        onChange={() => setRegRole(role)}
+      />
+      <div className="role-card-content">
+        <div className="role-card-header">
+          <span className="role-card-icon">{icon}</span>
+          <strong>{role === 'USER' ? t('auth.buyerTitle') : t('auth.sellerTitle')}</strong>
+        </div>
+        <p className="role-card-desc">{role === 'USER' ? t('auth.buyerDesc') : t('auth.sellerDesc')}</p>
+      </div>
+    </label>
+  );
+
   return (
     <div className="auth-login-wrapper">
-      <div className="auth-login-card">
+      <div className="auth-login-card slide-up-in">
         <div className="auth-login-center">
           <div className="auth-tab-switch">
             <button
               type="button"
               className={`auth-tab-btn ${mode === 'login' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('login');
-                setErrorMsg('');
-                setSuccessMsg('');
-                setApprovalNotice(null);
-              }}
+              onClick={() => switchMode('login')}
             >
-              🔐 Đăng nhập
+              {t('auth.tabLogin')}
             </button>
             <button
               type="button"
               className={`auth-tab-btn ${mode === 'register' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('register');
-                setErrorMsg('');
-                setSuccessMsg('');
-                setApprovalNotice(null);
-              }}
+              onClick={() => switchMode('register')}
             >
-              📝 Đăng ký tài khoản
+              {t('auth.tabRegister')}
             </button>
           </div>
 
           <div className="auth-card-header">
-            <h2>{mode === 'login' ? 'Đăng nhập ShopDA' : 'Tạo tài khoản mới'}</h2>
+            <h2>{mode === 'login' ? t('auth.loginTitle') : t('auth.registerTitle')}</h2>
             <p className="auth-subtitle">
-              {mode === 'login'
-                ? 'Vui lòng đăng nhập tài khoản để tiếp tục'
-                : 'Đăng ký tài khoản theo mục đích sử dụng (Người mua hoặc Người bán)'}
+              {mode === 'login' ? t('auth.loginSubtitle') : t('auth.registerSubtitle')}
             </p>
           </div>
+
+          {authNotice && !errorMsg && (
+            <div className="auth-error-box" role="status">
+              <span>🔒 {t(authNotice)}</span>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="auth-error-box" role="alert">
@@ -203,26 +229,22 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
 
           {approvalNotice && (
             <div
-              className={`vendor-approval-box ${
-                approvalNotice.kind === 'REJECTED' ? 'rejected' : 'pending'
-              }`}
+              className={`vendor-approval-box ${approvalNotice.kind === 'REJECTED' ? 'rejected' : 'pending'}`}
               role="alert"
             >
               <strong>
-                {approvalNotice.kind === 'REJECTED'
-                  ? '⛔ Tài khoản người bán đã bị từ chối'
-                  : '⏳ Tài khoản đang chờ xác nhận'}
+                {approvalNotice.kind === 'REJECTED' ? t('auth.vendorRejectedTitle') : t('auth.vendorPendingTitle')}
                 {approvalNotice.userName ? ` – ${approvalNotice.userName}` : ''}
               </strong>
               <p>{approvalNotice.message}</p>
               {approvalNotice.kind === 'REJECTED' && approvalNotice.rejectReason && (
                 <p>
-                  <b>Lý do:</b> {approvalNotice.rejectReason}
+                  <b>{t('auth.rejectReason')}</b> {approvalNotice.rejectReason}
                 </p>
               )}
               {approvalNotice.kind === 'REJECTED' && (
                 <p>
-                  Vui lòng liên hệ quản trị viên để được xác nhận lại
+                  {t('auth.contactAdmin')}
                   {approvalNotice.supportContact ? (
                     <>
                       : <b>{approvalNotice.supportContact}</b>
@@ -234,8 +256,11 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
               )}
               {approvalNotice.kind === 'PENDING' && !approvalNotice.justRegistered && (
                 <p className="vendor-approval-hint">
-                  Quản trị viên đã nhận được thông báo. Vui lòng thử đăng nhập lại sau khi được duyệt
-                  {approvalNotice.supportContact ? ` hoặc liên hệ ${approvalNotice.supportContact}` : ''}.
+                  {t('auth.pendingHint')}
+                  {approvalNotice.supportContact
+                    ? t('auth.pendingHintContact', { contact: approvalNotice.supportContact })
+                    : ''}
+                  .
                 </p>
               )}
             </div>
@@ -244,239 +269,165 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
           {mode === 'login' && (
             <form onSubmit={handleLoginSubmit} className="auth-form">
               <div className="form-group">
-                <label htmlFor="userName">Tên đăng nhập (userName)</label>
+                <label htmlFor="userName">{t('auth.userName')}</label>
                 <input
                   id="userName"
                   type="text"
-                  placeholder="Nhập userName của bạn..."
+                  placeholder={t('auth.userNamePlaceholder')}
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
                   autoComplete="username"
                   autoFocus
+                  required
                   disabled={submitting}
+                  {...fieldErrorProps('userName', fieldErrors)}
                 />
+                <FieldError name="userName" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="password">Mật khẩu (password)</label>
-                <div className="password-input-wrap">
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder="Nhập mật khẩu..."
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                    disabled={submitting}
-                  />
-                  <button
-                    type="button"
-                    className="btn-toggle-pw"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    tabIndex={-1}
-                  >
-                    <img
-                      src={showPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'}
-                      alt={showPassword ? 'Hiện' : 'Ẩn'}
-                      className="pw-eye-icon"
-                    />
-                  </button>
-                </div>
+                <label htmlFor="password">{t('auth.password')}</label>
+                <PasswordInput
+                  id="password"
+                  name="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t('auth.passwordPlaceholder')}
+                  autoComplete="current-password"
+                  disabled={submitting}
+                  errors={fieldErrors}
+                />
+                <FieldError name="password" errors={fieldErrors} />
               </div>
 
               <button type="submit" className="btn-primary btn-full" disabled={submitting}>
                 {submitting
-                  ? 'Đang xác thực qua Gateway :8080...'
+                  ? t('auth.loggingIn')
                   : pendingPurchase
-                    ? 'Đăng nhập & Tiếp tục mua hàng →'
-                    : 'Đăng nhập & Về trang Ground →'}
+                    ? t('auth.loginAndContinue')
+                    : t('auth.loginAndBack')}
               </button>
             </form>
           )}
 
           {mode === 'register' && (
-            <form onSubmit={handleRegisterSubmit} className="auth-form">
+            <form onSubmit={handleRegisterSubmit} className="auth-form" noValidate>
               <div className="form-group">
-                <label className="form-label-bold">🎯 Mục đích sử dụng tài khoản</label>
+                <label className="form-label-bold">{t('auth.purpose')}</label>
                 <div className="role-selection-grid">
-                  <label
-                    className={`role-option-card ${
-                      regRole === 'USER' ? 'selected' : ''
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="accountRole"
-                      value="USER"
-                      checked={regRole === 'USER'}
-                      onChange={() => setRegRole('USER')}
-                    />
-                    <div className="role-card-content">
-                      <div className="role-card-header">
-                        <span className="role-card-icon">🛍️</span>
-                        <strong>Người mua hàng (USER)</strong>
-                      </div>
-                      <p className="role-card-desc">
-                        Tìm kiếm, xem sản phẩm từ tất cả người bán và đặt mua hàng.
-                      </p>
-                    </div>
-                  </label>
-
-                  <label
-                    className={`role-option-card ${
-                      regRole === 'SELLER_VENDOR' ? 'selected' : ''
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="accountRole"
-                      value="SELLER_VENDOR"
-                      checked={regRole === 'SELLER_VENDOR'}
-                      onChange={() => setRegRole('SELLER_VENDOR')}
-                    />
-                    <div className="role-card-content">
-                      <div className="role-card-header">
-                        <span className="role-card-icon">🏪</span>
-                        <strong>Người bán hàng (SELLER_VENDOR)</strong>
-                      </div>
-                      <p className="role-card-desc">
-                        Mở gian hàng riêng, tạo danh mục & quản lý sản phẩm đăng bán.
-                      </p>
-                    </div>
-                  </label>
+                  {roleCard('USER', '🛍️')}
+                  {roleCard('SELLER_VENDOR', '🏪')}
                 </div>
               </div>
 
               {regRole === 'SELLER_VENDOR' && (
-                <div className="form-group">
-                  <label htmlFor="regApprover">Quản trị viên duyệt (tuỳ chọn)</label>
+                <div className="form-group fade-in">
+                  <label htmlFor="regApprover">{t('auth.approver')}</label>
                   <input
                     id="regApprover"
                     type="text"
-                    placeholder="userName của ADMIN nhận yêu cầu – bỏ trống để gửi mặc định"
+                    placeholder={t('auth.approverPlaceholder')}
                     value={regApproverUserName}
                     onChange={(e) => setRegApproverUserName(e.target.value)}
                     disabled={submitting}
+                    {...fieldErrorProps('approverUserName', fieldErrors)}
                   />
-                  <small className="form-hint">
-                    Tài khoản người bán cần được quản trị viên xác nhận trước khi đăng nhập.
-                  </small>
+                  <FieldError name="approverUserName" errors={fieldErrors} />
+                  <small className="form-hint">{t('auth.approverHint')}</small>
                 </div>
               )}
 
               <div className="form-group">
-                <label htmlFor="regUserName">Tên đăng nhập *</label>
+                <label htmlFor="regUserName">{t('auth.regUserName')}</label>
                 <input
                   id="regUserName"
                   type="text"
-                  placeholder="ví dụ: seller_shop1"
+                  placeholder={t('auth.regUserNamePlaceholder')}
                   value={regUserName}
                   onChange={(e) => setRegUserName(e.target.value)}
-                  required
+                  autoComplete="username"
                   disabled={submitting}
+                  {...fieldErrorProps('userName', fieldErrors)}
                 />
+                <FieldError name="userName" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="regNickName">Họ và tên / Gian hàng</label>
+                <label htmlFor="regNickName">{t('auth.nickName')}</label>
                 <input
                   id="regNickName"
                   type="text"
-                  placeholder="ví dụ: Shop Công Nghệ"
+                  placeholder={t('auth.nickNamePlaceholder')}
                   value={regNickName}
                   onChange={(e) => setRegNickName(e.target.value)}
                   disabled={submitting}
+                  {...fieldErrorProps('nickName', fieldErrors)}
                 />
+                <FieldError name="nickName" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="regEmail">Email *</label>
+                <label htmlFor="regEmail">{t('auth.email')}</label>
                 <input
                   id="regEmail"
                   type="email"
                   placeholder="example@mail.com"
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
-                  required
+                  autoComplete="email"
                   disabled={submitting}
+                  {...fieldErrorProps('email', fieldErrors)}
                 />
+                <FieldError name="email" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="regPhone">Số điện thoại *</label>
+                <label htmlFor="regPhone">{t('auth.phone')}</label>
                 <input
                   id="regPhone"
                   type="tel"
                   placeholder="0912345678"
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
-                  required
+                  autoComplete="tel"
                   disabled={submitting}
+                  {...fieldErrorProps('phone', fieldErrors)}
                 />
+                <FieldError name="phone" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="regPassword">Mật khẩu *</label>
-                <div className="password-input-wrap">
-                  <input
-                    id="regPassword"
-                    type={showRegPassword ? 'text' : 'password'}
-                    placeholder="Tối thiểu 6 ký tự..."
-                    value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    required
-                    disabled={submitting}
-                  />
-                  <button
-                    type="button"
-                    className="btn-toggle-pw"
-                    onClick={() => setShowRegPassword((prev) => !prev)}
-                    aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    title={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    tabIndex={-1}
-                  >
-                    <img
-                      src={showRegPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'}
-                      alt={showRegPassword ? 'Hiện' : 'Ẩn'}
-                      className="pw-eye-icon"
-                    />
-                  </button>
-                </div>
+                <label htmlFor="regPassword">{t('auth.regPassword')}</label>
+                <PasswordInput
+                  id="regPassword"
+                  name="password"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  placeholder={t('auth.regPasswordPlaceholder')}
+                  autoComplete="new-password"
+                  disabled={submitting}
+                  errors={fieldErrors}
+                />
+                <FieldError name="password" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label htmlFor="regConfirmPassword">Xác nhận mật khẩu *</label>
-                <div className="password-input-wrap">
-                  <input
-                    id="regConfirmPassword"
-                    type={showRegConfirmPassword ? 'text' : 'password'}
-                    placeholder="Nhập lại mật khẩu..."
-                    value={regConfirmPassword}
-                    onChange={(e) => setRegConfirmPassword(e.target.value)}
-                    required
-                    disabled={submitting}
-                  />
-                  <button
-                    type="button"
-                    className="btn-toggle-pw"
-                    onClick={() => setShowRegConfirmPassword((prev) => !prev)}
-                    aria-label={showRegConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
-                    title={showRegConfirmPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    tabIndex={-1}
-                  >
-                    <img
-                      src={showRegConfirmPassword ? '/icons/eye-on.png' : '/icons/eye-off.png'}
-                      alt={showRegConfirmPassword ? 'Hiện' : 'Ẩn'}
-                      className="pw-eye-icon"
-                    />
-                  </button>
-                </div>
+                <label htmlFor="regConfirmPassword">{t('auth.confirmPassword')}</label>
+                <PasswordInput
+                  id="regConfirmPassword"
+                  name="confirmPassword"
+                  value={regConfirmPassword}
+                  onChange={(e) => setRegConfirmPassword(e.target.value)}
+                  placeholder={t('auth.confirmPasswordPlaceholder')}
+                  autoComplete="new-password"
+                  disabled={submitting}
+                  errors={fieldErrors}
+                />
+                <FieldError name="confirmPassword" errors={fieldErrors} />
               </div>
 
               <button type="submit" className="btn-primary btn-full" disabled={submitting}>
-                {submitting ? 'Đang tạo tài khoản...' : 'Đăng ký tài khoản →'}
+                {submitting ? t('auth.registering') : t('auth.registerSubmit')}
               </button>
             </form>
           )}
@@ -491,7 +442,7 @@ export function LoginPage({ onBackToGround, onLoginSuccess }) {
               }}
               disabled={submitting}
             >
-              ← Quay lại Ground (Xem danh sách sản phẩm không cần đăng nhập)
+              {t('auth.backToGround')}
             </button>
           </div>
         </div>

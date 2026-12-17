@@ -1,0 +1,16 @@
+export const nav = {
+  backHome: 'Quay lại trang chủ',
+  cartCount: '🛒 Giỏ hàng ({count})',
+  cartLocked: '🔒 Giỏ hàng',
+  cartNotAllowed: 'Chỉ tài khoản người mua hoặc quản trị viên mới dùng được giỏ hàng.',
+  pendingVendors: '{count} tài khoản người bán chờ duyệt',
+  account: 'Tài khoản của tôi',
+  userManage: 'Quản lý người dùng',
+  vendorApproval: 'Duyệt người bán',
+  categoryManage: 'Quản lý danh mục',
+  productManage: 'Quản lý sản phẩm',
+  myOrders: 'Đơn hàng của tôi',
+  logout: 'Đăng xuất',
+  login: '🔐 Đăng nhập',
+  reviewVendor: 'Xem & duyệt',
+};

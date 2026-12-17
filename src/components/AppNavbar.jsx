@@ -2,9 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TOKEN_STORAGE_KEYS } from '../api/gatewayClient';
 import { useAuth } from '../authLogin';
 import { AccountDetailModal, UserManageModal } from './UserModals';
+import { UserAvatar } from './UserAvatar';
 import { VendorApprovalModal } from './VendorApprovalModal';
 import { userService } from '../services/userService';
 import { noticeSocket } from '../services/noticeSocket';
+import { useI18n, useTheme } from '../i18n';
+import { Presence } from './Presence';
+
+// Thời gian animation đóng toast — khớp --duration-exit (styles/tokens.css)
+const TOAST_EXIT_MS = 260;
 
 // Kênh STOMP riêng cho ADMIN nhận yêu cầu duyệt tài khoản người bán (be_service_notice)
 const VENDOR_APPROVAL_DEST = '/user/queue/vendor-approval';
@@ -22,6 +28,8 @@ export function AppNavbar({
   children,
 }) {
   const { user, setUser, isAuthenticated, logout } = useAuth();
+  const { t, lang, setLang } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showAccountDetail, setShowAccountDetail] = useState(false);
   const [showUserManage, setShowUserManage] = useState(false);
@@ -55,11 +63,17 @@ export function AppNavbar({
     }
   }, []);
 
+  // Đóng toast: gắn .is-closing để chạy animation rồi mới gỡ
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.map((x) => (x.id === id ? { ...x, closing: true } : x)));
+    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), TOAST_EXIT_MS);
+  }, []);
+
   const pushToast = useCallback((toast) => {
     const id = toast.id || `${Date.now()}-${Math.random()}`;
-    setToasts((prev) => [...prev.filter((t) => t.id !== id), { ...toast, id }].slice(-4));
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 8000);
-  }, []);
+    setToasts((prev) => [...prev.filter((x) => x.id !== id), { ...toast, id }].slice(-4));
+    setTimeout(() => dismissToast(id), 8000);
+  }, [dismissToast]);
 
   // ADMIN: nghe thông báo realtime từ be_service_notice
   useEffect(() => {
@@ -111,7 +125,7 @@ export function AppNavbar({
       return;
     }
     if (!canUseCart) {
-      alert('Chỉ tài khoản có vai trò USER hoặc ADMIN mới được phép sử dụng giỏ hàng.');
+      alert(t('nav.cartNotAllowed'));
       return;
     }
     if (onNavigateCart) onNavigateCart();
@@ -125,7 +139,7 @@ export function AppNavbar({
             <div
               className={`navbar-brand ${currentPage !== 'ground' ? 'clickable-brand' : ''}`}
               onClick={currentPage !== 'ground' ? onNavigateGround : undefined}
-              title={currentPage !== 'ground' ? 'Quay lại trang chủ' : 'ShopDA'}
+              title={currentPage !== 'ground' ? t('nav.backHome') : t('common.appName')}
             >
               <div className="brand-logo">🛍️</div>
               <div>
@@ -137,13 +151,33 @@ export function AppNavbar({
             {children}
 
             <div className="navbar-actions">
+              <div className="pref-switcher">
+                <button
+                  type="button"
+                  className="pref-btn"
+                  onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
+                  title={t('common.switchLanguage')}
+                  aria-label={t('common.switchLanguage')}
+                >
+                  {lang === 'vi' ? 'EN' : 'VI'}
+                </button>
+                <button
+                  type="button"
+                  className="pref-btn"
+                  onClick={toggleTheme}
+                  title={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')}
+                  aria-label={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')}
+                >
+                  {theme === 'dark' ? '☀️' : '🌙'}
+                </button>
+              </div>
               {showCartButton && (
                 <button
                   type="button"
                   className="btn-nav"
                   onClick={handleCartClick}
                 >
-                  {isAuthenticated ? `🛒 Giỏ hàng (${cartCount})` : '🔒 Giỏ hàng'}
+                  {isAuthenticated ? t('nav.cartCount', { count: cartCount }) : t('nav.cartLocked')}
                 </button>
               )}
 
@@ -164,16 +198,14 @@ export function AppNavbar({
                       }
                     }}
                   >
-                    <div className="user-avatar">
-                      {(user?.nickName || user?.userName || 'U').charAt(0).toUpperCase()}
-                    </div>
+                    <UserAvatar user={user} />
                     <div className="user-meta">
                       <strong>{user?.nickName || user?.userName}</strong>
                     </div>
                     {isAdmin && pendingVendorCount > 0 && (
                       <span
                         className="vendor-pending-badge"
-                        title={`${pendingVendorCount} tài khoản người bán chờ duyệt`}
+                        title={t('nav.pendingVendors', { count: pendingVendorCount })}
                       >
                         {pendingVendorCount}
                       </span>
@@ -186,9 +218,9 @@ export function AppNavbar({
                     <div className="user-dropdown-header">
                       <strong>{user?.nickName || user?.userName}</strong>
                       <span>
-                        {Array.isArray(user?.roles) && user.roles.length > 0
-                          ? user.roles.join(', ')
-                          : 'USER'}
+                        {(Array.isArray(user?.roles) && user.roles.length > 0 ? user.roles : ['USER'])
+                          .map((r) => t(`roles.${String(r).replace(/^ROLE_/, '')}`))
+                          .join(', ')}
                       </span>
                     </div>
 
@@ -201,7 +233,7 @@ export function AppNavbar({
                       }}
                     >
                       <span>👤</span>
-                      <span>Detail</span>
+                      <span>{t('nav.account')}</span>
                     </button>
 
                     {/* Quyền ADMIN: quản lý người dùng và quản lý danh mục */}
@@ -216,7 +248,7 @@ export function AppNavbar({
                           }}
                         >
                           <span>🛡️</span>
-                          <span>UserManage</span>
+                          <span>{t('nav.userManage')}</span>
                         </button>
                         <button
                           type="button"
@@ -227,7 +259,7 @@ export function AppNavbar({
                           }}
                         >
                           <span>🔔</span>
-                          <span>Duyệt người bán</span>
+                          <span>{t('nav.vendorApproval')}</span>
                           {pendingVendorCount > 0 && (
                             <span className="vendor-pending-badge inline">{pendingVendorCount}</span>
                           )}
@@ -243,7 +275,7 @@ export function AppNavbar({
                           }}
                         >
                           <span>📁</span>
-                          <span>CategoryManage</span>
+                          <span>{t('nav.categoryManage')}</span>
                         </button>
                       </>
                     )}
@@ -261,7 +293,7 @@ export function AppNavbar({
                         }}
                       >
                         <span>🏪</span>
-                        <span>Product Manager</span>
+                        <span>{t('nav.productManage')}</span>
                       </button>
                     )}
 
@@ -276,7 +308,7 @@ export function AppNavbar({
                         }}
                       >
                         <span>📦</span>
-                        <span>Đơn hàng của tôi</span>
+                        <span>{t('nav.myOrders')}</span>
                       </button>
                     )}
 
@@ -291,7 +323,7 @@ export function AppNavbar({
                       }}
                     >
                       <span>🚪</span>
-                      <span>Đăng xuất</span>
+                      <span>{t('nav.logout')}</span>
                     </button>
                   </div>
                 </div>
@@ -301,7 +333,7 @@ export function AppNavbar({
                   className="btn-primary"
                   onClick={onNavigateLogin}
                 >
-                  🔐 Đăng nhập
+                  {t('nav.login')}
                 </button>
               )}
             </div>
@@ -310,7 +342,7 @@ export function AppNavbar({
       </header>
 
       {/* Modal Detail tài khoản (dùng chung cho mọi page) */}
-      {showAccountDetail && isAuthenticated && (
+      <Presence show={showAccountDetail && isAuthenticated}>
         <AccountDetailModal
           currentUser={user}
           isAdmin={isAdmin}
@@ -327,51 +359,52 @@ export function AppNavbar({
             );
           }}
         />
-      )}
+      </Presence>
 
       {/* Modal UserManage (chỉ ADMIN, dùng chung cho mọi page) */}
-      {showUserManage && isAuthenticated && isAdmin && (
-        <UserManageModal onClose={() => setShowUserManage(false)} />
-      )}
+      <Presence show={showUserManage && isAuthenticated && isAdmin}>
+        <UserManageModal currentUserId={user?.userId} onClose={() => setShowUserManage(false)} />
+      </Presence>
 
       {/* Modal duyệt tài khoản người bán (chỉ ADMIN) */}
-      {showVendorApproval && isAuthenticated && isAdmin && (
+      <Presence show={showVendorApproval && isAuthenticated && isAdmin}>
         <VendorApprovalModal
           refreshKey={vendorRefreshKey}
           onChanged={refreshPendingVendorCount}
           onClose={() => setShowVendorApproval(false)}
         />
-      )}
+      </Presence>
 
       {/* Toast thông báo realtime */}
       {toasts.length > 0 && (
         <div className="notice-toast-stack">
-          {toasts.map((t) => (
+          {toasts.map((toast) => (
             <div
-              key={t.id}
-              className={`notice-toast ${String(t.severity || 'INFO').toLowerCase()}`}
+              key={toast.id}
+              className={`notice-toast ${String(toast.severity || 'INFO').toLowerCase()}${toast.closing ? ' is-closing' : ''}`}
               role="status"
             >
               <div className="notice-toast-body">
-                <strong>{t.title}</strong>
-                <p>{t.content}</p>
-                {t.actionable && isAdmin && (
+                <strong>{toast.title}</strong>
+                <p>{toast.content}</p>
+                {toast.actionable && isAdmin && (
                   <button
                     type="button"
                     className="btn-primary btn-sm"
                     onClick={() => {
                       setShowVendorApproval(true);
-                      setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                      dismissToast(toast.id);
                     }}
                   >
-                    Xem & duyệt
+                    {t('nav.reviewVendor')}
                   </button>
                 )}
               </div>
               <button
                 type="button"
                 className="btn-close"
-                onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                onClick={() => dismissToast(toast.id)}
+                aria-label={t('common.close')}
               >
                 ✕
               </button>

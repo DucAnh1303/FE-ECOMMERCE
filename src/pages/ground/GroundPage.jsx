@@ -2,15 +2,66 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../authLogin';
 import { AppNavbar } from '../../components/AppNavbar';
 import { CheckoutModal } from '../../components/CheckoutModal';
+import { OrderCountdown } from '../../components/OrderCountdown';
 import { orderService } from '../../services/orderService';
 import { productService } from '../../services/productService';
+import {
+  HOLDING_STATUSES,
+  describeFailReason,
+  formatMoney,
+  orderStatusLabel,
+} from '../../services/orderStatus';
+import { Pagination } from '../../components/Pagination';
+import { Presence } from '../../components/Presence';
+import { ProductImageCarousel } from '../../components/ProductImageCarousel';
+import { useI18n } from '../../i18n';
 
-// So khớp từ khoá với tên hoặc mô tả sản phẩm (dùng khi lọc trong 1 danh mục)
-function matchesKeyword(product, keyword) {
-  const q = (keyword || '').trim().toLowerCase();
-  if (!q) return true;
-  return [product?.proName, product?.proDes].some((v) =>
-    String(v || '').toLowerCase().includes(q)
+// Số sản phẩm mỗi trang (mặc định + các lựa chọn) và số đơn hàng mỗi trang
+const PRODUCT_PAGE_SIZE = 20;
+const PRODUCT_PAGE_SIZE_OPTIONS = [12, 20, 40];
+const ORDER_PAGE_SIZE = 10;
+
+/**
+ * Đọc bộ lọc từ URL (?q=&category=&page=&size=) để F5 / đổi ngôn ngữ (reload) vẫn giữ
+ * đúng trang, từ khoá và danh mục đang xem.
+ */
+function readGroundQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const toPositiveInt = (value, fallback) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+  const size = toPositiveInt(params.get('size'), PRODUCT_PAGE_SIZE);
+  return {
+    keyword: (params.get('q') || '').trim(),
+    categoryId: params.get('category') || 'ALL',
+    page: toPositiveInt(params.get('page'), 1),
+    size: PRODUCT_PAGE_SIZE_OPTIONS.includes(size) ? size : PRODUCT_PAGE_SIZE,
+  };
+}
+
+function writeGroundQuery({ keyword, categoryId, page, size }) {
+  const params = new URLSearchParams(window.location.search);
+  const setOrDelete = (key, value, isDefault) => {
+    if (isDefault) params.delete(key);
+    else params.set(key, String(value));
+  };
+  setOrDelete('q', keyword, !keyword);
+  setOrDelete('category', categoryId, categoryId === 'ALL');
+  setOrDelete('page', page, page <= 1);
+  setOrDelete('size', size, size === PRODUCT_PAGE_SIZE);
+  const search = params.toString();
+  const url = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
+  window.history.replaceState(window.history.state, '', url);
+}
+
+function ProductSkeletonCard() {
+  return (
+    <div className="product-skeleton-card" aria-hidden="true">
+      <div className="skeleton skeleton-img" />
+      <div className="skeleton skeleton-line" />
+      <div className="skeleton skeleton-line short" />
+    </div>
   );
 }
 
@@ -34,22 +85,21 @@ export function GroundPage({
     clearPendingPurchase,
     setAuthNotice,
   } = useAuth();
+  const { t, locale } = useI18n();
+
+  // Bộ lọc ban đầu lấy từ URL (giữ trạng thái sau khi reload)
+  const [initialQuery] = useState(readGroundQuery);
 
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState(initialQuery.categoryId);
 
-  // State cho ProductSearch (keyword, page, size) & PageResponseDto (total, page, pageSize, items)
-  const [keywordInput, setKeywordInput] = useState('');
-  const [appliedKeyword, setAppliedKeyword] = useState('');
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(20);
-  const [pageMeta, setPageMeta] = useState({
-    total: 0,
-    page: 0,
-    pageSize: 20,
-    hasTotal: false,
-  });
+  // Tìm kiếm + phân trang ở server: page bắt đầu từ 1, total = tổng số sản phẩm khớp bộ lọc (BE)
+  const [keywordInput, setKeywordInput] = useState(initialQuery.keyword);
+  const [appliedKeyword, setAppliedKeyword] = useState(initialQuery.keyword);
+  const [page, setPage] = useState(initialQuery.page);
+  const [pageSize, setPageSize] = useState(initialQuery.size);
+  const [total, setTotal] = useState(0);
 
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [searchingApi, setSearchingApi] = useState(false);
@@ -57,7 +107,6 @@ export function GroundPage({
 
   // Chi tiết sản phẩm đang chọn xem & index ảnh đang xem trong gallery
   const [detailProduct, setDetailProduct] = useState(null);
-  const [activeDetailImgIdx, setActiveDetailImgIdx] = useState(0);
   const [syncingDetail, setSyncingDetail] = useState(false);
 
   // Modal xử lý đặt hàng (chỉ mở khi đã login)
@@ -66,9 +115,13 @@ export function GroundPage({
   // Danh sách đơn hàng của user đã đăng nhập
   const [showMyOrders, setShowMyOrders] = useState(false);
   const [myOrders, setMyOrders] = useState([]);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersTotal, setOrdersTotal] = useState(0);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [ordersError, setOrdersError] = useState('');
 
   const searchInputRef = useRef(null);
+  const productListTopRef = useRef(null);
   // Id của request gần nhất: bỏ qua response cũ về muộn để không ghi đè kết quả mới
   const latestRequestRef = useRef(0);
 
@@ -118,13 +171,11 @@ export function GroundPage({
   }, [isAnyModalOpen]);
 
   /**
-   * Tải danh sách sản phẩm theo bộ lọc hiện tại:
-   * - Tất cả danh mục: GET /api/v1/product?page={page}&size={size}&keyword={keyword}
-   *   (ProductController.getAllProducts(ProductSearch search) -> PageResponseDto<ProductDto>)
-   * - Theo danh mục: GET /api/v1/product/category/{categoryId}, lọc tiếp theo từ khoá tại client
+   * Tải 1 trang sản phẩm: GET /api/v1/product?page=&size=&keyword=&categoryId= (lọc ở server).
+   * Thành công thì ghi bộ lọc lên URL để reload (F5, đổi ngôn ngữ) mở lại đúng trang.
    */
   const loadProducts = useCallback(
-    async ({ kw = '', pg = 1, sz = 20, categoryId = 'ALL', showSkeleton = false }) => {
+    async ({ kw = '', pg = 1, sz = PRODUCT_PAGE_SIZE, categoryId = 'ALL', showSkeleton = false }) => {
       const requestId = ++latestRequestRef.current;
       if (showSkeleton) {
         setLoadingProducts(true);
@@ -134,38 +185,29 @@ export function GroundPage({
       setApiError('');
 
       try {
-        if (categoryId === 'ALL') {
-          const pageRes = await productService.getAllProducts({
-            keyword: kw,
-            page: pg,
-            size: sz,
-          });
-          if (requestId !== latestRequestRef.current) return;
-          setProducts(pageRes.items);
-          setPageMeta({
-            total: pageRes.total,
-            page: pageRes.page,
-            pageSize: pageRes.pageSize,
-            hasTotal: pageRes.hasTotal,
-          });
-        } else {
-          const catProds = await productService.getProductsByCategoryId(categoryId);
-          if (requestId !== latestRequestRef.current) return;
-          const filtered = catProds.filter((p) => matchesKeyword(p, kw));
-          setProducts(filtered);
-          setPageMeta({
-            total: filtered.length,
-            page: 0,
-            pageSize: filtered.length || sz,
-            hasTotal: true,
-          });
+        const pageRes = await productService.getAllProducts({
+          keyword: kw,
+          page: pg,
+          size: sz,
+          categoryId,
+        });
+        if (requestId !== latestRequestRef.current) return;
+
+        // Trang yêu cầu vượt quá số trang hiện có (VD: URL cũ, dữ liệu bị xoá) → về trang cuối
+        const lastPage = Math.max(1, Math.ceil((pageRes.total || 0) / Math.max(1, sz)));
+        if (pg > lastPage && pageRes.items.length === 0 && pageRes.total > 0) {
+          loadProducts({ kw, pg: lastPage, sz, categoryId, showSkeleton });
+          return;
         }
+
+        setProducts(pageRes.items);
+        setPage(pg);
+        setPageSize(sz);
+        setTotal(pageRes.total);
+        writeGroundQuery({ keyword: kw, categoryId, page: pg, size: sz });
       } catch (err) {
         if (requestId !== latestRequestRef.current) return;
-        setApiError(
-          err?.message ||
-          'Không thể tải danh sách sản phẩm (/api/v1/product). Vui lòng thử lại.'
-        );
+        setApiError(err?.message || t('ground.loadFailed'));
       } finally {
         if (requestId === latestRequestRef.current) {
           setLoadingProducts(false);
@@ -173,34 +215,49 @@ export function GroundPage({
         }
       }
     },
-    []
+    [t]
   );
 
-  // Tải danh mục & trang sản phẩm đầu tiên khi vào Ground
+  // Tải danh mục & trang sản phẩm theo bộ lọc trên URL khi vào Ground
   useEffect(() => {
-    loadProducts({ kw: '', pg: 1, sz: 20, categoryId: 'ALL', showSkeleton: true });
+    loadProducts({
+      kw: initialQuery.keyword,
+      pg: initialQuery.page,
+      sz: initialQuery.size,
+      categoryId: initialQuery.categoryId,
+      showSkeleton: true,
+    });
     productService
       .getAllCategories()
       .then((cats) => setCategories(Array.isArray(cats) ? cats : []))
       .catch(() => setCategories([]));
-  }, [loadProducts]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Tải lại đúng bộ lọc đang xem (sau khi đặt hàng, bấm "Thử tải lại"...)
+  // Tải lại đúng trang đang xem (sau khi đặt hàng, bấm "Thử tải lại"...)
   const reloadCurrentProducts = (showSkeleton = false) =>
     loadProducts({
       kw: appliedKeyword,
       pg: page,
-      sz: size,
+      sz: pageSize,
       categoryId: selectedCategoryId,
       showSkeleton,
     });
 
-  // Áp dụng từ khoá (giữ nguyên danh mục đang chọn) và quay về trang 1
+  // Chuyển trang: tải trang mới rồi cuộn lên đầu danh sách sản phẩm
+  const handleChangePage = (nextPage) => {
+    loadProducts({ kw: appliedKeyword, pg: nextPage, sz: pageSize, categoryId: selectedCategoryId });
+    productListTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleChangePageSize = (nextSize) => {
+    loadProducts({ kw: appliedKeyword, pg: 1, sz: nextSize, categoryId: selectedCategoryId });
+  };
+
+  // Áp dụng từ khoá (giữ nguyên danh mục đang chọn) và tải lại từ đầu
   const applySearch = (rawKeyword) => {
     const kw = rawKeyword.trim();
     setAppliedKeyword(kw);
-    setPage(1);
-    loadProducts({ kw, pg: 1, sz: size, categoryId: selectedCategoryId });
+    loadProducts({ kw, pg: 1, sz: pageSize, categoryId: selectedCategoryId });
   };
 
   // Chỉ thực hiện tìm kiếm qua API khi nhấn Enter hoặc bấm nút "Tìm kiếm"
@@ -216,40 +273,18 @@ export function GroundPage({
     if (appliedKeyword) applySearch('');
   };
 
-  // Xoá toàn bộ bộ lọc: từ khoá, danh mục, trang
+  // Xoá toàn bộ bộ lọc: từ khoá, danh mục
   const handleResetFilters = () => {
     setKeywordInput('');
     setAppliedKeyword('');
     setSelectedCategoryId('ALL');
-    setPage(1);
-    loadProducts({ kw: '', pg: 1, sz: size, categoryId: 'ALL' });
-  };
-
-  // Đổi trang hoặc kích thước trang (PageRequestDto: page, size)
-  const handleChangePage = (nextPage) => {
-    if (nextPage < 1) return;
-    setPage(nextPage);
-    loadProducts({ kw: appliedKeyword, pg: nextPage, sz: size, categoryId: 'ALL' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleChangeSize = (nextSize) => {
-    setSize(nextSize);
-    setPage(1);
-    loadProducts({ kw: appliedKeyword, pg: 1, sz: nextSize, categoryId: 'ALL' });
+    loadProducts({ kw: '', pg: 1, sz: pageSize, categoryId: 'ALL' });
   };
 
   // Lọc theo danh mục, vẫn giữ từ khoá đang tìm
   const handleSelectCategory = (categoryId) => {
     setSelectedCategoryId(categoryId);
-    setPage(1);
-    loadProducts({
-      kw: appliedKeyword,
-      pg: 1,
-      sz: size,
-      categoryId,
-      showSkeleton: true,
-    });
+    loadProducts({ kw: appliedKeyword, pg: 1, sz: pageSize, categoryId, showSkeleton: true });
   };
 
   const trimmedKeywordInput = keywordInput.trim();
@@ -257,11 +292,6 @@ export function GroundPage({
   const canSubmitSearch =
     !searchingApi && (trimmedKeywordInput !== '' || appliedKeyword !== '');
   const isFiltering = appliedKeyword !== '' || selectedCategoryId !== 'ALL';
-  const totalPages =
-    pageMeta.hasTotal && size > 0 ? Math.max(1, Math.ceil(pageMeta.total / size)) : null;
-  const hasNextPage =
-    products.length >= size && (!pageMeta.hasTotal || page * size < pageMeta.total);
-  const resultCount = pageMeta.hasTotal ? pageMeta.total : products.length;
 
   // Tự động tiếp tục tiến trình mua hàng sau khi user vừa login từ authLogin quay về Ground
   useEffect(() => {
@@ -287,7 +317,9 @@ export function GroundPage({
             prev.proPrice !== freshDetail.proPrice ||
             prev.proName !== freshDetail.proName ||
             prev.proDes !== freshDetail.proDes ||
-            prev.proImg !== freshDetail.proImg;
+            prev.proImg !== freshDetail.proImg ||
+            productService.getProductImageIds(prev).join(',') !==
+              productService.getProductImageIds(freshDetail).join(',');
           return hasChanged ? freshDetail : prev;
         });
       }
@@ -306,7 +338,7 @@ export function GroundPage({
       return;
     }
     if (!canUseCart) {
-      alert('Chỉ tài khoản có vai trò USER hoặc ADMIN mới được phép thêm vào giỏ hàng.');
+      alert(t('nav.cartNotAllowed'));
       return;
     }
     if (onAddToCart) {
@@ -323,7 +355,7 @@ export function GroundPage({
     if (!itemsToBuy || itemsToBuy.length === 0) return;
 
     if (isSeller) {
-      alert('Tài khoản Người bán hàng (SELLER_VENDOR) không có quyền đặt mua hàng.');
+      alert(t('ground.sellerCannotBuy'));
       return;
     }
 
@@ -352,49 +384,33 @@ export function GroundPage({
     handleInitiatePurchase([item], 'buy_now');
   };
 
-  const handleOpenMyOrders = async () => {
+  // Đơn hàng của tôi: GET /api/v1/order/me (phân trang ở server)
+  const loadMyOrders = useCallback(async (pg = 1) => {
+    setLoadingOrders(true);
+    setOrdersError('');
+    try {
+      const res = await orderService.getMyOrders({ page: pg, size: ORDER_PAGE_SIZE });
+      setMyOrders(res.items);
+      setOrdersTotal(res.total);
+      setOrdersPage(pg);
+    } catch (err) {
+      setMyOrders([]);
+      setOrdersError(err?.message || t('order.myOrdersLoadFailed'));
+    } finally {
+      setLoadingOrders(false);
+    }
+  }, [t]);
+
+  const handleOpenMyOrders = () => {
     if (!isAuthenticated) {
       onNavigateLogin();
       return;
     }
     setShowMyOrders(true);
-    setLoadingOrders(true);
-    try {
-      const list = await orderService.getMyOrders();
-      setMyOrders(Array.isArray(list) ? list : []);
-    } catch {
-      setMyOrders([]);
-    } finally {
-      setLoadingOrders(false);
-    }
+    loadMyOrders(1);
   };
 
-  const formatPrice = (price, currency = 'VND') => {
-    try {
-      return new Intl.NumberFormat('vi-VN', {
-        style: 'currency',
-        currency: currency || 'VND',
-      }).format(price || 0);
-    } catch {
-      return `${Number(price || 0).toLocaleString('vi-VN')} ${currency || 'VND'}`;
-    }
-  };
-
-  // Lấy danh sách ảnh của sản phẩm (hỗ trợ cả ảnh đơn hiện tại và list nhiều mẫu ảnh sau này)
-  const getProductGalleryImages = (prod) => {
-    if (!prod) return [];
-    if (Array.isArray(prod.proImgList) && prod.proImgList.length > 0) {
-      return prod.proImgList
-        .map((item) =>
-          typeof item === 'object'
-            ? productService.getImageUrl(item?.id, item?.imageUrl)
-            : productService.getImageUrl(item)
-        )
-        .filter(Boolean);
-    }
-    const single = productService.getImageUrl(prod.proImg, prod.proImgUrl);
-    return single ? [single] : [];
-  };
+  const formatPrice = (price, currency = 'VND') => formatMoney(price, locale, currency);
 
   // Lấy object danh mục từ list categories theo categoryId
   const getCategoryById = (categoryId) =>
@@ -402,7 +418,7 @@ export function GroundPage({
 
   const getCategoryName = (categoryId) => {
     const found = getCategoryById(categoryId);
-    return found ? found.cateName : `Danh mục #${categoryId}`;
+    return found ? productService.getCategoryLabel(found, locale) : t('ground.categoryFallback', { id: categoryId });
   };
 
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
@@ -426,8 +442,9 @@ export function GroundPage({
               ref={searchInputRef}
               type="search"
               enterKeyHint="search"
-              aria-label="Tìm kiếm sản phẩm"
-              placeholder="Tìm theo tên hoặc mô tả sản phẩm..."
+              aria-label={t('ground.searchLabel')}
+              placeholder={t('ground.searchPlaceholder')}
+              title={t('ground.searchHint')}
               value={keywordInput}
               onChange={(e) => setKeywordInput(e.target.value)}
               onKeyDown={(e) => {
@@ -444,8 +461,8 @@ export function GroundPage({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleClearSearch}
                 tabIndex={-1}
-                title="Xoá từ khoá"
-                aria-label="Xoá từ khoá"
+                title={t('ground.clearKeyword')}
+                aria-label={t('ground.clearKeyword')}
               >
                 ✕
               </button>
@@ -457,7 +474,7 @@ export function GroundPage({
               }`}
               disabled={!canSubmitSearch}
             >
-              {searchingApi ? 'Đang tìm...' : 'Tìm kiếm'}
+              {searchingApi ? t('ground.searching') : t('common.search')}
             </button>
           </div>
         </form>
@@ -470,10 +487,10 @@ export function GroundPage({
         <div className="category-bar">
           <button
             type="button"
-            className={`category-chip ${selectedCategoryId === 'ALL' ? 'active' : ''}`}
+            className={`category-chip category-chip-all ${selectedCategoryId === 'ALL' ? 'active' : ''}`}
             onClick={() => handleSelectCategory('ALL')}
           >
-            Tất cả sản phẩm
+            {t('ground.allProducts')}
           </button>
           {categories.map((cat) => {
             const cateImgUrl = productService.getImageUrl(cat.cateImg, cat.cateImgUrl);
@@ -481,20 +498,22 @@ export function GroundPage({
               <button
                 key={cat.id}
                 type="button"
-                className={`category-chip ${selectedCategoryId === cat.id ? 'active' : ''}`}
+                className={`category-chip ${String(selectedCategoryId) === String(cat.id) ? 'active' : ''}`}
                 onClick={() => handleSelectCategory(cat.id)}
-                title={cat.cateDes || cat.cateName}
+                title={productService.getCategoryDescription(cat, locale) || productService.getCategoryLabel(cat, locale)}
               >
                 {cateImgUrl ? (
                   <img
                     src={cateImgUrl}
-                    alt={cat.cateName}
+                    alt={productService.getCategoryLabel(cat, locale)}
                     className="category-chip-img"
+                    loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <span className="category-chip-img-empty" />
                 )}
-                <span>{cat.cateName}</span>
+                <span>{productService.getCategoryLabel(cat, locale)}</span>
               </button>
             );
           })}
@@ -502,11 +521,11 @@ export function GroundPage({
       </section>
 
       {/* Nội dung chính: Danh sách sản phẩm */}
-      <main className="ground-main">
+      <main className="ground-main" ref={productListTopRef}>
         {apiError && (
           <div className="api-error-banner">
             <div>
-              <strong>⚠️ Lỗi kết nối API qua Gateway :8080</strong>
+              <strong>{t('ground.loadErrorTitle')}</strong>
               <p>{apiError}</p>
             </div>
             <button
@@ -514,7 +533,7 @@ export function GroundPage({
               className="btn-secondary"
               onClick={() => reloadCurrentProducts(true)}
             >
-              🔄 Thử tải lại
+              {t('ground.retry')}
             </button>
           </div>
         )}
@@ -525,60 +544,57 @@ export function GroundPage({
             <span>
               {appliedKeyword ? (
                 <>
-                  Kết quả tìm kiếm cho <strong>“{appliedKeyword}”</strong>
+                  {t('ground.resultsFor')} <strong>“{appliedKeyword}”</strong>
                   {selectedCategoryId !== 'ALL' && (
                     <>
-                      {' '}trong danh mục <strong>{getCategoryName(selectedCategoryId)}</strong>
+                      {' '}{t('ground.inCategory')} <strong>{getCategoryName(selectedCategoryId)}</strong>
                     </>
                   )}
                 </>
               ) : (
                 <>
-                  Danh mục <strong>{getCategoryName(selectedCategoryId)}</strong>
+                  {t('ground.category')} <strong>{getCategoryName(selectedCategoryId)}</strong>
                 </>
               )}
-              <span className="search-summary-count"> · {resultCount} sản phẩm</span>
+              <span className="search-summary-count"> · {t('ground.productCount', { count: total })}</span>
             </span>
             <button type="button" className="btn-link" onClick={handleResetFilters}>
-              Xoá bộ lọc
+              {t('common.clear')}
             </button>
           </div>
         )}
 
         {loadingProducts ? (
-          <div className="loading-grid">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <div key={n} className="product-skeleton" />
+          <div className="product-grid" aria-busy="true">
+            {Array.from({ length: 8 }, (_, n) => (
+              <ProductSkeletonCard key={n} />
             ))}
           </div>
         ) : products.length === 0 ? (
           <div className="empty-state">
-            <h3>Không tìm thấy sản phẩm nào</h3>
+            <h3>{t('ground.emptyTitle')}</h3>
             <p>
               {appliedKeyword ? (
                 <>
-                  Không có sản phẩm nào khớp với từ khoá <code>{appliedKeyword}</code>
+                  {t('ground.emptyKeyword')} <code>{appliedKeyword}</code>
                   {selectedCategoryId !== 'ALL' && (
-                    <> trong danh mục <strong>{getCategoryName(selectedCategoryId)}</strong></>
+                    <> {t('ground.inCategory')} <strong>{getCategoryName(selectedCategoryId)}</strong></>
                   )}
-                  {selectedCategoryId === 'ALL' && page > 1 && <> ở trang {page}</>}. Hãy thử
-                  từ khoá khác.
+                  . {t('ground.tryOther')}
                 </>
               ) : selectedCategoryId !== 'ALL' ? (
-                'Danh mục này hiện chưa có sản phẩm.'
-              ) : page > 1 ? (
-                `Trang ${page} không có sản phẩm.`
+                t('ground.emptyCategory')
               ) : (
-                'Hiện chưa có sản phẩm nào.'
+                t('ground.emptyAll')
               )}
             </p>
-            {(isFiltering || page > 1) && (
+            {isFiltering && (
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={handleResetFilters}
               >
-                Xem tất cả sản phẩm
+                {t('ground.viewAll')}
               </button>
             )}
           </div>
@@ -590,33 +606,30 @@ export function GroundPage({
             >
               {products.map((product) => {
                 const outOfStock = product.proStock <= 0;
-                const imgUrl = productService.getImageUrl(product.proImg, product.proImgUrl);
-                const categoryObj = getCategoryById(product.categoryId);
+                                const categoryObj = getCategoryById(product.categoryId);
                 const cateImgUrl = categoryObj
                   ? productService.getImageUrl(categoryObj.cateImg, categoryObj.cateImgUrl)
                   : null;
 
                 return (
-                  <article key={product.id} className="product-card">
+                  <article key={product.id} className="product-card fade-in">
                     <div
                       className="product-thumb"
                       onClick={() => handleOpenProductDetail(product)}
                     >
-                      {imgUrl ? (
-                        <img
-                          src={imgUrl}
-                          alt={product.proName}
-                          className="product-thumb-img"
-                        />
-                      ) : (
-                        <div className="empty-img-placeholder" />
-                      )}
-                      <span
-                        className={`stock-badge ${outOfStock ? 'stock-out' : 'stock-ok'
-                          }`}
+                      {/* Thẻ chỉ hiện ảnh bìa; xem các ảnh khác trong popup chi tiết */}
+                      <ProductImageCarousel
+                        images={productService.getProductImageUrls(product)}
+                        alt={product.proName}
+                        imgClassName="product-thumb-img"
                       >
-                        {outOfStock ? 'Hết hàng' : `Tồn kho: ${product.proStock}`}
-                      </span>
+                        <span
+                          className={`stock-badge ${outOfStock ? 'stock-out' : 'stock-ok'
+                            }`}
+                        >
+                          {outOfStock ? t('ground.outOfStock') : t('ground.inStock', { stock: product.proStock })}
+                        </span>
+                      </ProductImageCarousel>
                     </div>
 
                     <div className="product-body">
@@ -626,12 +639,14 @@ export function GroundPage({
                             src={cateImgUrl}
                             alt={getCategoryName(product.categoryId)}
                             className="product-cat-mini-img"
+                            loading="lazy"
                           />
                         )}
                         <span>{getCategoryName(product.categoryId)}</span>
                       </div>
                       <h3
                         className="product-title"
+                        title={product.proName}
                         onClick={() => handleOpenProductDetail(product)}
                       >
                         {product.proName}
@@ -647,7 +662,7 @@ export function GroundPage({
                           className="btn-link"
                           onClick={() => handleOpenProductDetail(product)}
                         >
-                          Chi tiết
+                          {t('ground.detail')}
                         </button>
                       </div>
 
@@ -658,12 +673,12 @@ export function GroundPage({
                           disabled={outOfStock || (isAuthenticated && !canUseCart)}
                           title={
                             isAuthenticated && !canUseCart
-                              ? 'Chỉ tài khoản USER và ADMIN mới được phép thêm vào giỏ hàng'
+                              ? t('nav.cartNotAllowed')
                               : ''
                           }
                           onClick={() => handleAddToCart(product, 1)}
                         >
-                          {isAuthenticated ? '+ Giỏ hàng' : '🔒 + Giỏ hàng'}
+                          {isAuthenticated ? t('ground.addToCart') : t('ground.addToCartLocked')}
                         </button>
                         <button
                           type="button"
@@ -671,7 +686,7 @@ export function GroundPage({
                           disabled={outOfStock}
                           onClick={() => handleBuyNowProduct(product)}
                         >
-                          {isAuthenticated ? 'Mua ngay →' : '🔒 Mua ngay'}
+                          {isAuthenticated ? t('ground.buyNow') : t('ground.buyNowLocked')}
                         </button>
                       </div>
                     </div>
@@ -679,76 +694,37 @@ export function GroundPage({
                 );
               })}
             </div>
+
           </>
         )}
 
-        {/* Thanh phân trang luôn ghim ở cuối chiều cao màn hình */}
-        {selectedCategoryId === 'ALL' && !loadingProducts && (
-          <div className="pagination-bar">
-            <div className="pagination-info">
-              Hiển thị <strong>{products.length}</strong>
-              {pageMeta.hasTotal && (
-                <>
-                  {' '}/ <strong>{pageMeta.total}</strong>
-                </>
-              )}{' '}
-              sản phẩm
-              {appliedKeyword && <> cho “{appliedKeyword}”</>} (Trang <strong>{page}</strong>
-              {totalPages && <> / {totalPages}</>})
-            </div>
-
-            <div className="pagination-controls">
-              <label className="size-selector">
-                <span>Số SP / trang:</span>
-                <select
-                  value={size}
-                  disabled={searchingApi}
-                  onChange={(e) => handleChangeSize(Number(e.target.value))}
-                >
-                  <option value={8}>8</option>
-                  <option value={12}>12</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                </select>
-              </label>
-
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={page <= 1 || searchingApi}
-                onClick={() => handleChangePage(page - 1)}
-              >
-                ← Trang trước
-              </button>
-              <span className="page-indicator">
-                Trang {page}
-                {totalPages && ` / ${totalPages}`}
-              </span>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!hasNextPage || searchingApi}
-                onClick={() => handleChangePage(page + 1)}
-              >
-                Trang sau →
-              </button>
-            </div>
+        {/* Phân trang theo số trang (server-side): khung riêng, dán ở đáy màn hình */}
+        {!loadingProducts && total > 0 ? (
+          <div className="ground-pager-bar">
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onChange={handleChangePage}
+              disabled={searchingApi}
+              pageSizeOptions={PRODUCT_PAGE_SIZE_OPTIONS}
+              onPageSizeChange={handleChangePageSize}
+            />
           </div>
+        ) : (
+          <div className="ground-main-spacer" />
         )}
       </main>
 
       {/* Modal Xem chi tiết sản phẩm (GET /api/v1/product/{id}) */}
+      <Presence show={Boolean(detailProduct)}>
       {detailProduct && (() => {
-        const galleryImages = getProductGalleryImages(detailProduct);
-        const safeIdx = Math.min(activeDetailImgIdx, Math.max(0, galleryImages.length - 1));
-        const activeImgUrl = galleryImages[safeIdx] || null;
 
         return (
         <div
           className="modal-backdrop"
           onClick={() => {
             setDetailProduct(null);
-            setActiveDetailImgIdx(0);
           }}
         >
           <div
@@ -758,12 +734,12 @@ export function GroundPage({
             <div className="modal-header">
               <div>
                 <div className="detail-header-meta">
-                  <span className="text-muted">Chi tiết sản phẩm</span>
+                  <span className="text-muted">{t('ground.detailTitle')}</span>
                   <span
                     className={`sync-pill ${syncingDetail ? 'sync-active' : 'sync-done'
                       }`}
                   >
-                    {syncingDetail ? '⟳ Đang đồng bộ' : '✓ Dữ liệu mới nhất'}
+                    {syncingDetail ? t('ground.syncing') : t('ground.synced')}
                   </span>
                 </div>
                 <h3>{detailProduct.proName}</h3>
@@ -773,68 +749,20 @@ export function GroundPage({
                 className="btn-close"
                 onClick={() => {
                   setDetailProduct(null);
-                  setActiveDetailImgIdx(0);
                 }}
               >
                 ✕
               </button>
             </div>
 
-            {/* Khu vực gallery ảnh sản phẩm to rõ nét, hỗ trợ lướt nhiều mẫu ảnh */}
+            {/* Bộ ảnh sản phẩm: ảnh lớn + ‹ › + dải ảnh nhỏ */}
             <div className="detail-gallery-section">
-              <div className="detail-gallery-stage">
-                {activeImgUrl ? (
-                  <img
-                    src={activeImgUrl}
-                    alt={detailProduct.proName}
-                    className="detail-gallery-main-img"
-                  />
-                ) : (
-                  <div className="empty-img-placeholder" />
-                )}
-
-                {galleryImages.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      className="gallery-nav-btn gallery-prev"
-                      onClick={() =>
-                        setActiveDetailImgIdx(
-                          (prev) => (prev - 1 + galleryImages.length) % galleryImages.length
-                        )
-                      }
-                      aria-label="Ảnh trước"
-                    >
-                      ‹
-                    </button>
-                    <button
-                      type="button"
-                      className="gallery-nav-btn gallery-next"
-                      onClick={() =>
-                        setActiveDetailImgIdx((prev) => (prev + 1) % galleryImages.length)
-                      }
-                      aria-label="Ảnh sau"
-                    >
-                      ›
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {galleryImages.length > 0 && (
-                <div className="detail-gallery-thumbs">
-                  {galleryImages.map((url, idx) => (
-                    <button
-                      key={`${url}-${idx}`}
-                      type="button"
-                      className={`detail-gallery-thumb ${idx === safeIdx ? 'active' : ''}`}
-                      onClick={() => setActiveDetailImgIdx(idx)}
-                    >
-                      <img src={url} alt={`${detailProduct.proName} #${idx + 1}`} />
-                    </button>
-                  ))}
-                </div>
-              )}
+              <ProductImageCarousel
+                images={productService.getProductImageUrls(detailProduct)}
+                alt={detailProduct.proName}
+                variant="stage"
+                showThumbs
+              />
             </div>
 
             <div className="detail-hero-box">
@@ -848,8 +776,8 @@ export function GroundPage({
                       }`}
                   >
                     {detailProduct.proStock <= 0
-                      ? 'Hết hàng'
-                      : `Còn ${detailProduct.proStock} sản phẩm`}
+                      ? t('ground.outOfStock')
+                      : t('ground.remaining', { stock: detailProduct.proStock })}
                   </span>
                   <span className="category-badge-inline">
                     {getCategoryName(detailProduct.categoryId)}
@@ -860,16 +788,16 @@ export function GroundPage({
 
             <div className="product-detail-table">
               <div>
-                <span>Tên sản phẩm:</span>
+                <span>{t('ground.name')}</span>
                 <strong>{detailProduct.proName}</strong>
               </div>
               <div>
-                <span>Danh mục:</span>
+                <span>{t('ground.categoryLabel')}</span>
                 <strong>{getCategoryName(detailProduct.categoryId)}</strong>
               </div>
               <div className="detail-desc-row">
-                <span>Mô tả:</span>
-                <p>{detailProduct.proDes || 'Chưa có mô tả chi tiết.'}</p>
+                <span>{t('ground.description')}</span>
+                <p>{detailProduct.proDes || t('ground.noDescription')}</p>
               </div>
             </div>
 
@@ -880,7 +808,7 @@ export function GroundPage({
                 disabled={detailProduct.proStock <= 0 || (isAuthenticated && !canUseCart)}
                 title={
                   isAuthenticated && !canUseCart
-                    ? 'Chỉ tài khoản USER và ADMIN mới được phép thêm vào giỏ hàng'
+                    ? t('nav.cartNotAllowed')
                     : ''
                 }
                 onClick={() => {
@@ -888,9 +816,7 @@ export function GroundPage({
                   setDetailProduct(null);
                 }}
               >
-                {isAuthenticated
-                  ? '+ Thêm vào giỏ hàng'
-                  : '🔒 Đăng nhập để thêm giỏ'}
+                {isAuthenticated ? t('ground.addToCartFull') : t('ground.loginToAdd')}
               </button>
               <button
                 type="button"
@@ -898,65 +824,86 @@ export function GroundPage({
                 disabled={detailProduct.proStock <= 0}
                 onClick={() => handleBuyNowProduct(detailProduct)}
               >
-                {isAuthenticated
-                  ? 'Tiến hành Mua ngay →'
-                  : '🔒 Đăng nhập để Mua ngay →'}
+                {isAuthenticated ? t('ground.buyNowFull') : t('ground.loginToBuy')}
               </button>
             </div>
           </div>
         </div>
         );
       })()}
+      </Presence>
 
-      {/* Modal Lịch sử đơn hàng của tôi (GET /api/v1/order/my-orders) */}
-      {showMyOrders && (
+      {/* Modal đơn hàng của tôi (phân trang ở server) */}
+      <Presence show={showMyOrders}>
         <div className="modal-backdrop" onClick={() => setShowMyOrders(false)}>
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="text-muted">
-                  <code>GET /api/v1/order/my-orders</code>
-                </span>
-                <h3>📦 Đơn hàng của {user?.userName}</h3>
+                <h3>{t('order.myOrdersTitle')}</h3>
               </div>
               <button
                 type="button"
                 className="btn-close"
                 onClick={() => setShowMyOrders(false)}
+                aria-label={t('common.close')}
               >
                 ✕
               </button>
             </div>
 
-            {loadingOrders ? (
-              <div className="empty-state">Đang tải danh sách đơn hàng...</div>
+            {ordersError ? (
+              <div className="auth-error-box" role="alert">
+                <span>⚠️ {ordersError}</span>
+              </div>
+            ) : loadingOrders && myOrders.length === 0 ? (
+              <div className="orders-list" aria-busy="true">
+                {Array.from({ length: 3 }, (_, n) => (
+                  <div key={n} className="skeleton order-skeleton" />
+                ))}
+              </div>
             ) : myOrders.length === 0 ? (
-              <div className="empty-state">Bạn chưa có đơn hàng nào.</div>
+              <div className="empty-state">{t('order.myOrdersEmpty')}</div>
             ) : (
-              <div className="orders-list">
+              <div className={`orders-list ${loadingOrders ? 'is-refreshing' : ''}`} aria-busy={loadingOrders}>
                 {myOrders.map((ord) => (
-                  <div key={ord.orderId} className="order-status-card">
+                  <div key={ord.orderId} className="order-status-card fade-in">
                     <div className="order-status-header">
-                      <strong>Đơn hàng #{ord.orderId}</strong>
+                      <strong>#{ord.orderId}</strong>
                       <span className={`status-pill status-${ord.status}`}>
-                        {ord.status}
+                        {orderStatusLabel(t, ord.status)}
                       </span>
                     </div>
-                    <p className="order-status-msg">{ord.statusMessage}</p>
+                    <p className="order-status-msg">{t(`order.statusHint.${ord.status}`)}</p>
+                    {HOLDING_STATUSES.has(ord.status) && (
+                      <OrderCountdown until={ord.reservedUntil} />
+                    )}
+                    {ord.failReason && (
+                      <p className="text-danger">
+                        {describeFailReason(t, ord.failReason, ord.failParams, locale)}
+                      </p>
+                    )}
                     <div className="text-muted">
-                      Tổng tiền: <strong>{formatPrice(ord.totalAmount)}</strong> • Địa
-                      chỉ: {ord.shippingAddress}
+                      {t('checkout.totalAmount')} <strong>{formatPrice(ord.totalAmount)}</strong> •{' '}
+                      {t('checkout.addressShort')} {ord.shippingAddress}
                     </div>
                   </div>
                 ))}
               </div>
             )}
+
+            <Pagination
+              page={ordersPage}
+              pageSize={ORDER_PAGE_SIZE}
+              total={ordersTotal}
+              onChange={loadMyOrders}
+              disabled={loadingOrders}
+            />
           </div>
         </div>
-      )}
+      </Presence>
 
       {/* Modal Tiến trình Mua hàng / Đặt hàng (Chỉ hiển thị khi đã đăng nhập) */}
-      {checkoutItems && isAuthenticated && (
+      <Presence show={Boolean(checkoutItems) && isAuthenticated}>
         <CheckoutModal
           items={checkoutItems}
           onClose={() => {
@@ -968,7 +915,7 @@ export function GroundPage({
             reloadCurrentProducts();
           }}
         />
-      )}
+      </Presence>
     </div>
   );
 }

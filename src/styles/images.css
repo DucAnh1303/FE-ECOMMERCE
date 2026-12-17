@@ -1,0 +1,53 @@
+/* ==========================================================================
+   IMAGE UPLOAD, PREVIEW & EMPTY PLACEHOLDER STYLES
+   ========================================================================== */
+.product-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.detail-hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.empty-img-placeholder {
+  width: 100%;
+  height: 100%;
+  background: var(--surface-3);
+}
+
+.upload-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.upload-preview-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.table-thumb-img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.table-thumb-empty {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  border: 1px dashed var(--border-strong);
+}

@@ -1,0 +1,34 @@
+/* ==========================================================================
+   POPUP CHI TIẾT SẢN PHẨM — bố cục cố định cho mọi sản phẩm (GroundPage, SellerProductPage)
+   Ảnh: components/ProductImageCarousel (variant="stage"), style ở product-images.css
+   ========================================================================== */
+
+/* Khung popup cố định cả ngang lẫn dọc cho MỌI sản phẩm, chỉ đổi theo kích thước màn hình:
+   - rộng 680px (màn nhỏ: co theo màn hình), cao 90% màn hình;
+   - mô tả dài → cuộn bên trong popup; mô tả ngắn → popup vẫn giữ nguyên kích thước,
+     nút hành động luôn nằm cuối khung;
+   - scrollbar-gutter giữ chỗ thanh cuộn để bề ngang nội dung không nhảy giữa có/không cuộn. */
+.modal-detail-panel {
+  width: min(680px, calc(100vw - 32px)) !important;
+  max-width: none !important;
+  height: 90vh;
+  height: 90dvh;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  scrollbar-gutter: stable;
+}
+
+/* Các phần không bị ép co lại — thừa nội dung thì khung cuộn */
+.modal-detail-panel > * {
+  flex-shrink: 0;
+}
+
+.modal-detail-panel > .modal-actions {
+  margin-top: auto;
+  padding-top: 16px; /* giữ khoảng cách 16px với mô tả khi nội dung dài */
+}
+
+.detail-gallery-section {
+  margin-bottom: 16px;
+}

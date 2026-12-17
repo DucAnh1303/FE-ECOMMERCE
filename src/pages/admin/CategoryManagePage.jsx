@@ -2,38 +2,50 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../authLogin';
 import { AppNavbar } from '../../components/AppNavbar';
 import { productService } from '../../services/productService';
+import { FieldError } from '../../components/FieldError';
+import { Pagination } from '../../components/Pagination';
+import { useI18n } from '../../i18n';
+
+const CATEGORY_PAGE_SIZE = 10;
+const EMPTY_FORM = { id: null, cateName: '', cateNameEn: '', cateCode: '', cateDes: '', cateDesEn: '', cateImg: null };
 
 // Trang quản lý danh mục sản phẩm dành riêng cho ADMIN
 export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
   const { user, isAuthenticated } = useAuth();
+  const { t, lang } = useI18n();
+  const isEn = lang === 'en';
 
   const isAdmin =
     Array.isArray(user?.roles) &&
     user.roles.some((r) => r === 'ADMIN' || r === 'ROLE_ADMIN');
 
   const [categories, setCategories] = useState([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loadingCategories, setLoadingCategories] = useState(false);
-  const [categoryForm, setCategoryForm] = useState({
-    id: null,
-    cateName: '',
-    cateCode: '',
-    cateDes: '',
-    cateImg: null,
-  });
+  const [categoryForm, setCategoryForm] = useState(EMPTY_FORM);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isEditingCategory, setIsEditingCategory] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Tải toàn bộ danh mục hệ thống
-  const loadCategories = async () => {
+  // Tải một trang danh mục (phân trang ở server)
+  const loadCategories = async (pg = page) => {
     setLoadingCategories(true);
     try {
-      const data = await productService.getAllCategories();
-      setCategories(Array.isArray(data) ? data : []);
+      const res = await productService.searchCategories({ page: pg, size: CATEGORY_PAGE_SIZE });
+      // Trang hiện tại trống (vd. vừa xoá phần tử cuối) → lùi một trang
+      if (res.items.length === 0 && pg > 1 && res.total > 0) {
+        await loadCategories(pg - 1);
+        return;
+      }
+      setCategories(res.items);
+      setTotal(res.total);
+      setPage(pg);
     } catch (err) {
-      setErrorMsg(err?.message || 'Không thể tải danh mục.');
+      setErrorMsg(err?.message || t('category.loadFailed'));
     } finally {
       setLoadingCategories(false);
     }
@@ -41,13 +53,14 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
 
   useEffect(() => {
     if (isAuthenticated && isAdmin) {
-      loadCategories();
+      loadCategories(1);
     }
-  }, [isAuthenticated, isAdmin]);
+  }, [isAuthenticated, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearMessages = () => {
     setErrorMsg('');
     setSuccessMsg('');
+    setFieldErrors({});
   };
 
   // Upload ảnh danh mục lên BE (trả về imageId)
@@ -62,7 +75,7 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
         setCategoryForm((prev) => ({ ...prev, cateImg: uploaded.id }));
       }
     } catch (err) {
-      setErrorMsg(err?.message || 'Upload ảnh danh mục thất bại.');
+      setErrorMsg(err?.message || t('category.uploadFailed'));
     } finally {
       setUploadingImg(false);
       e.target.value = '';
@@ -74,37 +87,31 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
     e.preventDefault();
     clearMessages();
 
-    if (!categoryForm.cateName.trim()) {
-      setErrorMsg('Vui lòng nhập tên danh mục.');
-      return;
-    }
-    if (!categoryForm.cateCode.trim()) {
-      setErrorMsg('Vui lòng nhập mã danh mục.');
-      return;
-    }
-
     setActionLoading(true);
     try {
       const payload = {
         cateName: categoryForm.cateName.trim(),
+        cateNameEn: categoryForm.cateNameEn?.trim() || null,
         cateCode: categoryForm.cateCode.trim().toUpperCase(),
         cateDes: categoryForm.cateDes?.trim() || '',
+        cateDesEn: categoryForm.cateDesEn?.trim() || null,
         cateImg: categoryForm.cateImg != null ? Number(categoryForm.cateImg) : null,
       };
 
       if (isEditingCategory && categoryForm.id) {
         await productService.updateCategory(categoryForm.id, payload);
-        setSuccessMsg('Cập nhật danh mục thành công!');
+        setSuccessMsg(t('category.updated'));
       } else {
         await productService.createCategory(payload);
-        setSuccessMsg('Tạo danh mục mới thành công!');
+        setSuccessMsg(t('category.created'));
       }
 
-      setCategoryForm({ id: null, cateName: '', cateCode: '', cateDes: '', cateImg: null });
+      setCategoryForm(EMPTY_FORM);
       setIsEditingCategory(false);
       await loadCategories();
     } catch (err) {
-      setErrorMsg(err?.message || 'Thao tác danh mục thất bại.');
+      setFieldErrors(err?.fields || {});
+      setErrorMsg(err?.message || t('common.actionFailed'));
     } finally {
       setActionLoading(false);
     }
@@ -116,8 +123,10 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
     setCategoryForm({
       id: cat.id,
       cateName: cat.cateName || '',
+      cateNameEn: cat.cateNameEn || '',
       cateCode: cat.cateCode || '',
       cateDes: cat.cateDes || '',
+      cateDesEn: cat.cateDesEn || '',
       cateImg: cat.cateImg ?? null,
     });
   };
@@ -125,21 +134,21 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
   const handleCancelEdit = () => {
     clearMessages();
     setIsEditingCategory(false);
-    setCategoryForm({ id: null, cateName: '', cateCode: '', cateDes: '', cateImg: null });
+    setCategoryForm(EMPTY_FORM);
   };
 
   const handleDeleteCategory = async (catId) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xoá danh mục này không?')) {
+    if (!window.confirm(t('category.deleteConfirm'))) {
       return;
     }
     clearMessages();
     setActionLoading(true);
     try {
       await productService.deleteCategory(catId);
-      setSuccessMsg('Đã xoá danh mục thành công!');
+      setSuccessMsg(t('category.deleted'));
       await loadCategories();
     } catch (err) {
-      setErrorMsg(err?.message || 'Không thể xoá danh mục.');
+      setErrorMsg(err?.message || t('category.deleteFailed'));
     } finally {
       setActionLoading(false);
     }
@@ -157,15 +166,15 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
         <div className="seller-container">
           <div className="seller-permission-warning">
             <span className="warning-icon">🔒</span>
-            <h2>Không có quyền truy cập</h2>
-            <p>Chỉ tài khoản ADMIN mới được phép quản lý danh mục.</p>
+            <h2>{t('common.forbiddenTitle')}</h2>
+            <p>{t('category.adminOnly')}</p>
             {!isAuthenticated ? (
               <button type="button" className="btn-primary" onClick={onNavigateLogin}>
-                Đăng nhập
+                {t('nav.login')}
               </button>
             ) : (
               <button type="button" className="btn-secondary" onClick={onBackToGround}>
-                ← Trang chủ
+                {t('cart.home')}
               </button>
             )}
           </div>
@@ -187,7 +196,7 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
           <div className="seller-title-group">
             <div className="cart-title-icon">📁</div>
             <div>
-              <h2>Quản lý Danh mục ({categories.length})</h2>
+              <h2>{t('category.title', { count: total })}</h2>
             </div>
           </div>
         </div>
@@ -205,13 +214,13 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
 
         <div className="seller-category-layout">
           <div className="seller-form-card">
-            <h4>{isEditingCategory ? '✏️ Sửa Danh mục' : '➕ Tạo Danh mục'}</h4>
+            <h4>{isEditingCategory ? t('category.editTitle') : t('category.createTitle')}</h4>
             <form onSubmit={handleSaveCategory} className="auth-form">
               <div className="form-group">
-                <label>Tên danh mục *</label>
+                <label>{t('category.name')} *</label>
                 <input
                   type="text"
-                  placeholder="Nhập tên danh mục..."
+                  placeholder={t('category.namePlaceholder')}
                   value={categoryForm.cateName}
                   onChange={(e) =>
                     setCategoryForm({ ...categoryForm, cateName: e.target.value })
@@ -219,13 +228,29 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                   required
                   disabled={actionLoading}
                 />
+                <FieldError name="cateName" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label>Mã danh mục *</label>
+                <label>{t('category.nameEn')}</label>
                 <input
                   type="text"
-                  placeholder="Ví dụ: ELECTRONICS"
+                  placeholder={t('category.nameEnPlaceholder')}
+                  value={categoryForm.cateNameEn}
+                  onChange={(e) =>
+                    setCategoryForm({ ...categoryForm, cateNameEn: e.target.value })
+                  }
+                  maxLength={255}
+                  disabled={actionLoading}
+                />
+                <FieldError name="cateNameEn" errors={fieldErrors} />
+              </div>
+
+              <div className="form-group">
+                <label>{t('category.code')} *</label>
+                <input
+                  type="text"
+                  placeholder={t('category.codePlaceholder')}
                   value={categoryForm.cateCode}
                   onChange={(e) =>
                     setCategoryForm({ ...categoryForm, cateCode: e.target.value.toUpperCase() })
@@ -233,22 +258,23 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                   required
                   disabled={actionLoading}
                 />
+                <FieldError name="cateCode" errors={fieldErrors} />
               </div>
 
               <div className="form-group">
-                <label>Ảnh danh mục (tuỳ chọn)</label>
+                <label>{t('category.image')}</label>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleImageFileChange}
                   disabled={actionLoading || uploadingImg}
                 />
-                {uploadingImg && <span className="text-muted">Đang tải ảnh lên...</span>}
+                {uploadingImg && <span className="text-muted">{t('category.uploading')}</span>}
                 {categoryForm.cateImg != null && (
                   <div className="upload-preview-row">
                     <img
                       src={productService.getImageUrl(categoryForm.cateImg)}
-                      alt="Preview"
+                      alt={t('category.preview')}
                       className="upload-preview-thumb"
                     />
                     <button
@@ -256,23 +282,39 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                       className="btn-outline-sm"
                       onClick={() => setCategoryForm((prev) => ({ ...prev, cateImg: null }))}
                     >
-                      Xoá ảnh
+                      {t('category.removeImage')}
                     </button>
                   </div>
                 )}
               </div>
 
               <div className="form-group">
-                <label>Mô tả</label>
+                <label>{t('category.description')}</label>
                 <textarea
                   rows="3"
-                  placeholder="Nhập mô tả..."
+                  placeholder={t('category.descriptionPlaceholder')}
                   value={categoryForm.cateDes}
                   onChange={(e) =>
                     setCategoryForm({ ...categoryForm, cateDes: e.target.value })
                   }
                   disabled={actionLoading}
                 />
+                <FieldError name="cateDes" errors={fieldErrors} />
+              </div>
+
+              <div className="form-group">
+                <label>{t('category.descriptionEn')}</label>
+                <textarea
+                  rows="3"
+                  placeholder={t('category.descriptionEnPlaceholder')}
+                  value={categoryForm.cateDesEn}
+                  onChange={(e) =>
+                    setCategoryForm({ ...categoryForm, cateDesEn: e.target.value })
+                  }
+                  maxLength={255}
+                  disabled={actionLoading}
+                />
+                <FieldError name="cateDesEn" errors={fieldErrors} />
               </div>
 
               <div className="seller-form-actions">
@@ -281,7 +323,7 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                   className="btn-primary"
                   disabled={actionLoading || uploadingImg}
                 >
-                  {actionLoading ? 'Đang lưu...' : isEditingCategory ? 'Lưu' : 'Tạo danh mục'}
+                  {actionLoading ? t('common.saving') : isEditingCategory ? t('common.save') : t('category.create')}
                 </button>
                 {isEditingCategory && (
                   <button
@@ -290,7 +332,7 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                     onClick={handleCancelEdit}
                     disabled={actionLoading}
                   >
-                    Huỷ
+                    {t('common.cancel')}
                   </button>
                 )}
               </div>
@@ -299,34 +341,34 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
 
           <div className="seller-list-card">
             <div className="seller-list-header">
-              <h4>Danh sách Danh mục</h4>
+              <h4>{t('category.list')}</h4>
               <button
                 type="button"
                 className="btn-outline-sm"
-                onClick={loadCategories}
+                onClick={() => loadCategories(page)}
                 disabled={loadingCategories}
               >
-                🔄 Làm mới
+                {t('common.refresh')}
               </button>
             </div>
 
             {loadingCategories ? (
-              <div className="seller-loading">Đang tải...</div>
+              <div className="seller-loading">{t('common.loading')}</div>
             ) : categories.length === 0 ? (
               <div className="seller-empty-state">
                 <span className="empty-icon">📁</span>
-                <p>Chưa có danh mục nào.</p>
+                <p>{t('category.empty')}</p>
               </div>
             ) : (
               <div className="seller-categories-table-wrap">
                 <table className="seller-table">
                   <thead>
                     <tr>
-                      <th>Ảnh</th>
-                      <th>Tên danh mục</th>
-                      <th>Mã Code</th>
-                      <th>Mô tả</th>
-                      <th>Thao tác</th>
+                      <th>{t('category.col.image')}</th>
+                      <th>{t('category.name')}</th>
+                      <th>{t('category.code')}</th>
+                      <th>{t('category.description')}</th>
+                      <th>{t('user.col.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -336,19 +378,28 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                         <tr key={cat.id}>
                           <td>
                             {cateImgUrl ? (
-                              <img src={cateImgUrl} alt={cat.cateName} className="table-thumb-img" />
+                              <img src={cateImgUrl} alt={productService.getCategoryLabel(cat, lang)} className="table-thumb-img" loading="lazy" />
                             ) : (
                               <div className="table-thumb-empty" />
                             )}
                           </td>
                           <td>
-                            <strong>{cat.cateName}</strong>
+                            {/* Tên theo ngôn ngữ đang chọn in đậm, tên ngôn ngữ còn lại mờ bên dưới */}
+                            <strong>{productService.getCategoryLabel(cat, lang)}</strong>
+                            {(isEn ? cat.cateNameEn && cat.cateName : cat.cateNameEn) && (
+                              <div className="text-muted">{isEn ? cat.cateName : cat.cateNameEn}</div>
+                            )}
                           </td>
                           <td>
                             <span className="code-pill">{cat.cateCode}</span>
                           </td>
                           <td>
-                            <span className="desc-preview">{cat.cateDes || '—'}</span>
+                            <span className="desc-preview">
+                              {productService.getCategoryDescription(cat, lang) || '—'}
+                            </span>
+                            {(isEn ? cat.cateDesEn && cat.cateDes : cat.cateDesEn) && (
+                              <div className="desc-preview text-muted">{isEn ? cat.cateDes : cat.cateDesEn}</div>
+                            )}
                           </td>
                           <td>
                             <div className="table-actions">
@@ -357,12 +408,14 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                                 className="btn-action-edit"
                                 onClick={() => handleEditClick(cat)}
                               >
-                                ✏️ Sửa
+                                {t('category.edit')}
                               </button>
                               <button
                                 type="button"
                                 className="btn-action-delete"
                                 onClick={() => handleDeleteCategory(cat.id)}
+                                aria-label={t('common.delete')}
+                                title={t('common.delete')}
                               >
                                 🗑️
                               </button>
@@ -375,6 +428,14 @@ export function CategoryManagePage({ onBackToGround, onNavigateLogin }) {
                 </table>
               </div>
             )}
+
+            <Pagination
+              page={page}
+              pageSize={CATEGORY_PAGE_SIZE}
+              total={total}
+              disabled={loadingCategories}
+              onChange={loadCategories}
+            />
           </div>
         </div>
       </main>

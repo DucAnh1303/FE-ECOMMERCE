@@ -3,6 +3,9 @@ import { useAuth } from '../../authLogin';
 import { AppNavbar } from '../../components/AppNavbar';
 import { CheckoutModal } from '../../components/CheckoutModal';
 import { productService } from '../../services/productService';
+import { formatMoney } from '../../services/orderStatus';
+import { Presence } from '../../components/Presence';
+import { useI18n } from '../../i18n';
 
 // Màn hình Giỏ hàng & Thanh toán (/cart) - chỉ cho phép USER hoặc ADMIN đã đăng nhập
 export function CartPage({
@@ -16,6 +19,7 @@ export function CartPage({
   onNavigateCategoryManage,
 }) {
   const { user, isAuthenticated } = useAuth();
+  const { t, locale } = useI18n();
   const [checkoutItems, setCheckoutItems] = useState(null);
 
   useEffect(() => {
@@ -41,18 +45,7 @@ export function CartPage({
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
   const cartTotal = cart.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
 
-  const formatPrice = (price, currency = 'VND') => {
-    if (currency === 'USD') {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'USD',
-      }).format(price || 0);
-    }
-    return new Intl.NumberFormat('vi-VN', {
-      style: 'currency',
-      currency: 'VND',
-    }).format(price || 0);
-  };
+  const formatPrice = (price, currency = 'VND') => formatMoney(price, locale, currency);
 
   return (
     <div className="seller-page-wrapper">
@@ -68,10 +61,10 @@ export function CartPage({
         {!canUseCart ? (
           <div className="seller-permission-warning">
             <span className="warning-icon">⛔</span>
-            <h2>Không có quyền sử dụng Giỏ hàng</h2>
-            <p>Chỉ tài khoản USER hoặc ADMIN mới được phép sử dụng giỏ hàng.</p>
+            <h2>{t('cart.forbiddenTitle')}</h2>
+            <p>{t('nav.cartNotAllowed')}</p>
             <button type="button" className="btn-secondary" onClick={onBackToGround}>
-              ← Trang chủ
+              {t('cart.home')}
             </button>
           </div>
         ) : (
@@ -80,7 +73,7 @@ export function CartPage({
               <div className="seller-title-group">
                 <div className="cart-title-icon">🛒</div>
                 <div>
-                  <h2>Giỏ hàng ({cartCount} sản phẩm)</h2>
+                  <h2>{t('cart.title', { count: cartCount })}</h2>
                 </div>
               </div>
 
@@ -89,12 +82,12 @@ export function CartPage({
                   type="button"
                   className="btn-outline-sm btn-logout-seller"
                   onClick={() => {
-                    if (window.confirm('Bạn có chắc muốn xóa toàn bộ giỏ hàng?')) {
+                    if (window.confirm(t('cart.clearConfirm'))) {
                       onClearCart();
                     }
                   }}
                 >
-                  🗑️ Xóa tất cả
+                  {t('cart.clearAll')}
                 </button>
               )}
             </div>
@@ -102,9 +95,9 @@ export function CartPage({
             {cart.length === 0 ? (
               <div className="cart-empty-card">
                 <span className="empty-icon">🛒</span>
-                <h3>Giỏ hàng trống</h3>
+                <h3>{t('cart.empty')}</h3>
                 <button type="button" className="btn-primary" onClick={onBackToGround}>
-                  🛍️ Quay lại mua sắm
+                  {t('cart.shopNow')}
                 </button>
               </div>
             ) : (
@@ -116,7 +109,7 @@ export function CartPage({
                       <div key={item.productId} className="cart-item-row">
                         <div className="cart-item-thumb">
                           {imgUrl ? (
-                            <img src={imgUrl} alt={item.productName} />
+                            <img src={imgUrl} alt={item.productName} loading="lazy" decoding="async" />
                           ) : (
                             <div className="empty-img-placeholder" />
                           )}
@@ -126,7 +119,7 @@ export function CartPage({
                           <h4>{item.productName}</h4>
                           <div className="cart-item-meta">
                             <span>{formatPrice(item.unitPrice)}</span>
-                            <span className="text-muted">• Kho: {item.proStock}</span>
+                            <span className="text-muted">• {t('cart.stock', { stock: item.proStock })}</span>
                           </div>
                         </div>
 
@@ -157,7 +150,8 @@ export function CartPage({
                           type="button"
                           className="btn-action-delete"
                           onClick={() => onRemoveItem(item.productId)}
-                          title="Xóa sản phẩm"
+                          title={t('cart.removeItem')}
+                          aria-label={t('cart.removeItem')}
                         >
                           🗑️
                         </button>
@@ -167,13 +161,13 @@ export function CartPage({
                 </div>
 
                 <div className="cart-summary-card">
-                  <h3>Tóm tắt đơn hàng</h3>
+                  <h3>{t('cart.summary')}</h3>
                   <div className="cart-summary-row">
-                    <span>Tổng số lượng:</span>
-                    <strong>{cartCount} sản phẩm</strong>
+                    <span>{t('cart.totalQty')}</span>
+                    <strong>{t('order.itemsCount', { count: cartCount })}</strong>
                   </div>
                   <div className="cart-summary-row cart-summary-total">
-                    <span>Tổng thanh toán:</span>
+                    <span>{t('checkout.total')}</span>
                     <strong>{formatPrice(cartTotal)}</strong>
                   </div>
                   <button
@@ -181,14 +175,14 @@ export function CartPage({
                     className="btn-primary btn-full"
                     onClick={() => setCheckoutItems(cart)}
                   >
-                    Tiến hành Đặt hàng →
+                    {t('cart.checkout')}
                   </button>
                   <button
                     type="button"
                     className="btn-secondary btn-full"
                     onClick={onBackToGround}
                   >
-                    ← Tiếp tục mua sắm
+                    {t('cart.continue')}
                   </button>
                 </div>
               </div>
@@ -197,7 +191,7 @@ export function CartPage({
         )}
       </main>
 
-      {checkoutItems && canUseCart && (
+      <Presence show={Boolean(checkoutItems) && canUseCart}>
         <CheckoutModal
           items={checkoutItems}
           onClose={() => setCheckoutItems(null)}
@@ -206,7 +200,7 @@ export function CartPage({
             setCheckoutItems(null);
           }}
         />
-      )}
+      </Presence>
     </div>
   );
 }

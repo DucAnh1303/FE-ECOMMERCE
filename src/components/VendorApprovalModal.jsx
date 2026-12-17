@@ -1,34 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { userService } from '../services/userService';
+import { Pagination } from './Pagination';
+import { useI18n } from '../i18n';
 
 const STATUS_TABS = [
-  { key: 'PENDING_APPROVAL', label: '⏳ Chờ duyệt' },
-  { key: 'REJECTED', label: '⛔ Đã từ chối' },
-  { key: 'ACTIVE', label: '✅ Đã duyệt' },
+  { key: 'PENDING_APPROVAL', icon: '⏳' },
+  { key: 'REJECTED', icon: '⛔' },
+  { key: 'ACTIVE', icon: '✅' },
 ];
 
-const STATUS_LABEL = {
-  PENDING_APPROVAL: 'Chờ duyệt',
-  REJECTED: 'Đã từ chối',
-  ACTIVE: 'Đã duyệt',
-};
-
-function formatTime(value) {
+function formatTime(value, locale) {
   if (!value) return '-';
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('vi-VN');
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString(locale);
 }
 
 /**
  * Modal ADMIN duyệt tài khoản SELLER_VENDOR:
  * - GET  /api/v1/user/vendor-approvals?status=...
- * - PUT  /api/v1/user/{id}/approve
- * - PUT  /api/v1/user/{id}/reject  { reason }
+ * - POST /api/v1/user/{id}/approve
+ * - POST /api/v1/user/{id}/reject  { reason }
  *
  * @param {number} refreshKey  tăng lên khi có thông báo realtime mới → tự tải lại danh sách
  * @param {() => void} onChanged  gọi sau khi approve/reject để navbar cập nhật badge
  */
 export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
+  const { t, locale } = useI18n();
   const [status, setStatus] = useState('PENDING_APPROVAL');
   const [page, setPage] = useState(1);
   const [size] = useState(20);
@@ -48,7 +45,7 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
       const res = await userService.getVendorApprovals({ status, page, size });
       setData(res);
     } catch (err) {
-      setError(err?.message || 'Không tải được danh sách tài khoản người bán');
+      setError(err?.message || t('vendor.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -64,11 +61,11 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
     setSuccessMsg('');
     try {
       await userService.approveVendor(vendor.userId);
-      setSuccessMsg(`Đã chấp nhận tài khoản "${vendor.userName}". Người bán có thể đăng nhập.`);
+      setSuccessMsg(t('vendor.approved', { user: vendor.userName }));
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err?.message || 'Chấp nhận thất bại');
+      setError(err?.message || t('vendor.approveFailed'));
     } finally {
       setActingId(null);
     }
@@ -77,35 +74,29 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
   const handleConfirmReject = async (e) => {
     e.preventDefault();
     if (!rejectTarget) return;
-    if (rejectReason.length > 500) {
-      setError('Lý do từ chối tối đa 500 ký tự');
-      return;
-    }
     setActingId(rejectTarget.userId);
     setError('');
     setSuccessMsg('');
     try {
       await userService.rejectVendor(rejectTarget.userId, rejectReason);
-      setSuccessMsg(`Đã từ chối tài khoản "${rejectTarget.userName}".`);
+      setSuccessMsg(t('vendor.rejected', { user: rejectTarget.userName }));
       setRejectTarget(null);
       setRejectReason('');
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err?.message || 'Từ chối thất bại');
+      setError(err?.message || t('vendor.rejectFailed'));
     } finally {
       setActingId(null);
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil((data.total || 0) / size));
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel modal-user-manage-tall" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>🔔 Duyệt tài khoản người bán</h3>
-          <button type="button" className="btn-close" onClick={onClose}>
+          <h3>{t('vendor.title')}</h3>
+          <button type="button" className="btn-close" onClick={onClose} aria-label={t('common.close')}>
             ✕
           </button>
         </div>
@@ -122,26 +113,26 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
         )}
 
         <div className="vendor-approval-tabs">
-          {STATUS_TABS.map((t) => (
+          {STATUS_TABS.map((tab) => (
             <button
-              key={t.key}
+              key={tab.key}
               type="button"
-              className={`auth-tab-btn ${status === t.key ? 'active' : ''}`}
+              className={`auth-tab-btn ${status === tab.key ? 'active' : ''}`}
               onClick={() => {
-                setStatus(t.key);
+                setStatus(tab.key);
                 setPage(1);
                 setRejectTarget(null);
               }}
             >
-              {t.label}
+              {tab.icon} {t(`vendor.status.${tab.key}`)}
             </button>
           ))}
         </div>
 
         {rejectTarget && (
-          <form className="vendor-reject-form" onSubmit={handleConfirmReject}>
+          <form className="vendor-reject-form fade-in" onSubmit={handleConfirmReject}>
             <label htmlFor="rejectReason">
-              Lý do từ chối <strong>{rejectTarget.userName}</strong> (tuỳ chọn – người bán sẽ thấy khi đăng nhập)
+              {t('vendor.rejectReasonFor')} <strong>{rejectTarget.userName}</strong> {t('vendor.rejectReasonHint')}
             </label>
             <textarea
               id="rejectReason"
@@ -149,7 +140,7 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
               maxLength={500}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Ví dụ: Thông tin gian hàng chưa đầy đủ..."
+              placeholder={t('vendor.rejectPlaceholder')}
               autoFocus
             />
             <div className="vendor-reject-actions">
@@ -161,10 +152,10 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
                   setRejectReason('');
                 }}
               >
-                Huỷ
+                {t('common.cancel')}
               </button>
               <button type="submit" className="btn-danger btn-sm" disabled={actingId != null}>
-                Xác nhận từ chối
+                {t('vendor.confirmReject')}
               </button>
             </div>
           </form>
@@ -175,26 +166,26 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
             <table className="user-manage-table">
               <thead>
                 <tr>
-                  <th>Username</th>
-                  <th>Gian hàng</th>
-                  <th>Email</th>
-                  <th>Phone</th>
-                  <th>Đăng ký lúc</th>
-                  <th>Trạng thái</th>
-                  <th>Thao tác</th>
+                  <th>{t('user.col.userName')}</th>
+                  <th>{t('vendor.shop')}</th>
+                  <th>{t('user.col.email')}</th>
+                  <th>{t('user.col.phone')}</th>
+                  <th>{t('vendor.registeredAt')}</th>
+                  <th>{t('vendor.statusCol')}</th>
+                  <th>{t('user.col.actions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
                     <td colSpan={7} className="user-table-empty-cell">
-                      Đang tải...
+                      {t('common.loading')}
                     </td>
                   </tr>
                 ) : data.items.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="user-table-empty-cell">
-                      Không có tài khoản nào.
+                      {t('vendor.empty')}
                     </td>
                   </tr>
                 ) : (
@@ -206,10 +197,10 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
                       <td>{v.nickName || '-'}</td>
                       <td>{v.email || '-'}</td>
                       <td>{v.phone || '-'}</td>
-                      <td>{formatTime(v.createTime)}</td>
+                      <td>{formatTime(v.createTime, locale)}</td>
                       <td>
                         <span className={`vendor-status-pill ${String(v.status || '').toLowerCase()}`}>
-                          {STATUS_LABEL[v.status] || v.status}
+                          {t(`vendor.status.${v.status}`)}
                         </span>
                         {v.status === 'REJECTED' && v.rejectReason && (
                           <div className="vendor-reject-reason" title={v.rejectReason}>
@@ -225,7 +216,7 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
                             disabled={actingId != null}
                             onClick={() => handleApprove(v)}
                           >
-                            {actingId === v.userId ? '...' : 'Chấp nhận'}
+                            {actingId === v.userId ? '...' : t('vendor.approve')}
                           </button>
                         )}
                         {v.status === 'PENDING_APPROVAL' && (
@@ -238,10 +229,10 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
                               setRejectReason('');
                             }}
                           >
-                            Từ chối
+                            {t('vendor.reject')}
                           </button>
                         )}
-                        {v.status === 'ACTIVE' && <span className="pagination-info">{formatTime(v.reviewedAt)}</span>}
+                        {v.status === 'ACTIVE' && <span className="pagination-info">{formatTime(v.reviewedAt, locale)}</span>}
                       </td>
                     </tr>
                   ))
@@ -251,29 +242,7 @@ export function VendorApprovalModal({ onClose, refreshKey = 0, onChanged }) {
           </div>
         </div>
 
-        <div className="pagination-bar user-manage-pagination">
-          <span className="pagination-info">
-            Tổng: <strong>{data.total}</strong> (Trang {page}/{totalPages})
-          </span>
-          <div className="pagination-controls">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              ← Trước
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={page >= totalPages || loading}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Sau →
-            </button>
-          </div>
-        </div>
+        <Pagination page={page} pageSize={size} total={data.total} onChange={setPage} disabled={loading} />
       </div>
     </div>
   );

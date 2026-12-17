@@ -1,0 +1,518 @@
+/* ==========================================================================
+   PRODUCT MANAGE MODAL (SELLER VENDOR)
+   ========================================================================== */
+.seller-product-manage-modal {
+  max-width: 1060px !important;
+  width: 95% !important;
+  height: 88vh !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  border-radius: 16px !important;
+}
+
+.modal-header-icon {
+  font-size: 1.7rem;
+}
+
+.modal-title-with-badge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.modal-title-with-badge h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--text);
+}
+
+.modal-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* Tabs Bar */
+.seller-tabs-bar {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 0 24px;
+  gap: 10px;
+}
+
+.seller-tab-btn {
+  padding: 13px 18px;
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.32s ease;
+}
+
+.seller-tab-btn:hover {
+  color: var(--primary);
+}
+
+.seller-tab-btn.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  background: var(--surface);
+}
+
+/* Seller Alerts */
+.seller-alert {
+  margin: 14px 24px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.seller-alert-error {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.seller-alert-success {
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
+}
+
+.seller-alert-info {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-hover);
+}
+
+/* Modal Body */
+.seller-modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px !important;
+}
+
+/* Category Layout (2 cột: Form & List) */
+.seller-category-layout {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 20px;
+}
+
+@media (max-width: 860px) {
+  .seller-category-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.seller-form-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  height: fit-content;
+}
+
+.seller-form-card h4 {
+  margin: 0 0 14px;
+  font-size: 1rem;
+  color: var(--text-2);
+}
+
+.seller-form-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.seller-list-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.seller-list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.seller-list-header h4 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text-2);
+}
+
+.seller-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.seller-table th,
+.seller-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.seller-table th {
+  background: var(--surface-3);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.code-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  background: var(--info-soft);
+  color: var(--info);
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-family: monospace;
+  font-weight: 600;
+}
+
+.desc-preview {
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.table-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.btn-action-edit,
+.btn-action-addprod,
+.btn-action-delete {
+  padding: 5px 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: all 0.24s ease;
+}
+
+.btn-action-edit {
+  background: var(--surface);
+  color: var(--primary);
+  border-color: var(--primary-border);
+}
+
+.btn-action-edit:hover {
+  background: var(--primary-soft);
+}
+
+.btn-action-addprod {
+  background: var(--success-soft);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.btn-action-addprod:hover {
+  background: var(--success-soft-2);
+}
+
+.btn-action-delete {
+  background: var(--surface);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.btn-action-delete:hover {
+  background: var(--danger-soft);
+}
+
+.btn-outline-sm {
+  padding: 5px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.btn-outline-sm:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.seller-loading,
+.seller-empty-state {
+  text-align: center;
+  padding: 50px 20px;
+  color: var(--muted);
+}
+
+.seller-empty-state .empty-icon {
+  font-size: 2.8rem;
+  display: block;
+  margin-bottom: 10px;
+}
+
+.seller-empty-state p {
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.empty-sub {
+  font-size: 0.82rem;
+}
+
+/* Products Layout */
+.seller-products-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.seller-products-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--surface-2);
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.seller-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.seller-toolbar-right {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.seller-select {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.88rem;
+  color: var(--text);
+  outline: none;
+}
+
+.seller-select:focus {
+  border-color: var(--primary);
+}
+
+.seller-products-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.seller-product-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.32s ease, box-shadow 0.32s ease;
+}
+
+.seller-product-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.seller-product-img-wrap {
+  position: relative;
+  height: 150px;
+  background: var(--surface-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.seller-product-img-wrap img {
+  max-height: 120px;
+  max-width: 80%;
+  object-fit: contain;
+}
+
+.seller-product-stock-tag {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--success-soft-2);
+  color: var(--success-text);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.seller-product-info {
+  padding: 14px;
+  flex: 1;
+}
+
+.seller-product-cat {
+  font-size: 0.75rem;
+  color: var(--primary);
+  font-weight: 600;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.seller-product-title {
+  margin: 0 0 6px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.seller-product-desc {
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0 0 10px;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+}
+
+.seller-product-price {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--danger);
+}
+
+.seller-product-actions {
+  display: flex;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.btn-edit-sm,
+.btn-delete-sm {
+  flex: 1;
+  padding: 9px 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.24s ease;
+}
+
+.btn-edit-sm {
+  color: var(--primary);
+  border-right: 1px solid var(--border);
+}
+
+.btn-edit-sm:hover {
+  background: var(--primary-soft);
+}
+
+.btn-delete-sm {
+  color: var(--danger);
+}
+
+.btn-delete-sm:hover {
+  background: var(--danger-soft);
+}
+
+/* Sub-modal popup (Tạo / Sửa sản phẩm) */
+.sub-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
+  animation: fadeIn var(--duration-fast) var(--ease-out);
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.sub-modal-container {
+  background: var(--surface);
+  border-radius: 14px;
+  width: 100%;
+  max-width: 580px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+  animation: scaleIn var(--duration-base) var(--ease-out);
+}
+
+.sub-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.sub-modal-header h4 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--text);
+}
+
+.sub-modal-close {
+  background: transparent;
+  border: none;
+  font-size: 1.2rem;
+  cursor: pointer;
+  color: var(--muted);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sub-modal-close:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.sub-modal-form {
+  padding: 20px;
+}
+
+.sub-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
